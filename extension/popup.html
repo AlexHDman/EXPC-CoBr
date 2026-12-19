@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>CoBr</title>
+<link rel="stylesheet" href="popup.css">
+<script defer src="capture.js"></script>
+<script defer src="diagnostics.js"></script>
+<script defer src="blocks.js"></script>
+<script defer src="return.js"></script>
+<script defer src="selector.js"></script>
+<script defer src="history.js"></script>
+<script defer src="center-ui.js"></script>
+<script defer src="popup.js"></script>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14A9.3 9.3 0 0 1 10 3a9 9 0 1 0 11 11Z"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 4v6h-6M4 20v-6h6M4.6 9a8 8 0 0 1 14-2L20 10M4 14l1.4 3a8 8 0 0 0 14-2"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="bubble" viewBox="0 0 24 24"><path d="M8 19H6l-3 2V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H8Z"/><path d="M7 9h10M7 13h7"/></symbol>
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M3 7V5a1 1 0 0 1 1-1h6l3 3h7a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm0 3h18"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="plane" viewBox="0 0 24 24"><path d="m3 10 18-7-7 18-3-8-8-3ZM11 13 21 3"/></symbol>
+  <symbol id="unlinkIcon" viewBox="0 0 24 24"><path d="m9 15-1 1m8-8-1 1M7 11l-2 2a4 4 0 0 0 6 6l2-2M11 7l2-2a4 4 0 0 1 6 6l-2 2M4 4l16 16"/></symbol>
+  <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a7 6 0 0 1 7-6h2a7 6 0 0 1 7 6v2"/></symbol>
+  <symbol id="assistant" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="4"/><path d="M12 6V2M10 2h4M8 11v2m8-2v2m-6 3h4"/></symbol>
+  <symbol id="pen" viewBox="0 0 24 24"><path d="M4 16 16 4l4 4L8 20H4zM13 7l4 4"/></symbol>
+</svg>
+<header>
+  <img id="logo" src="header.png" width="90" height="60" alt="CoBr">
+  <div class="brand">CODEX-Bridge</div>
+  <span id="version"></span>
+  <button class="icon" id="theme" title="Переключить тему" aria-label="Переключить тему"><svg><use href="#moon"/></svg></button>
+</header>
+<nav id="sections" aria-label="Центр заданий">
+  <button id="composeTab" aria-pressed="true" aria-controls="compose">Отправка <span id="draftCount">0</span></button>
+  <button id="outTab" aria-pressed="false" aria-controls="mailbox">Исходящие <span id="outCount">0</span></button>
+  <button id="inTab" aria-pressed="false" aria-controls="mailbox">Входящие <span id="inCount">0</span></button>
+</nav>
+<section id="mailbox" hidden>
+  <div class="row">
+    <select id="projectFilter" aria-label="Фильтр по проекту"><option value="">Все проекты</option></select>
+    <button id="sync" class="icon" title="Проверить ответы Codex" aria-label="Проверить ответы Codex"><svg><use href="#refresh"/></svg></button>
+  </div>
+  <div id="feed"></div>
+  <div class="row" id="pager"><button id="newer" class="small">Новее</button><button id="older" class="small">Ранее</button></div>
+  <div id="boxStatus" role="status"></div>
+</section>
+<main id="compose">
+  <div id="scroll">
+  <div class="chatline"><svg><use href="#bubble"/></svg><span id="chat">Загружаю чат…</span>
+    <button class="icon" id="refreshChat" title="Обновить активный чат" aria-label="Обновить активный чат"><svg><use href="#refresh"/></svg></button>
+  </div>
+  <div id="access" hidden>
+    <span>Автоматически читать активный чат при открытой панели.</span>
+    <button id="grant" class="small" title="Читать только активный чат при открытой панели">Разрешить авточтение chatgpt.com</button>
+  </div>
+  <section id="route" hidden>
+    <div id="summary" class="row" hidden>
+      <span id="boundName"></span><span id="verified">Выбрано</span>
+      <button class="small" id="edit" aria-expanded="false" aria-controls="settings" title="Изменить назначение"><span>Изменить</span><svg><use href="#arrow"/></svg></button>
+    </div>
+    <div id="settings">
+      <div class="row">
+        <label for="project">Проект</label>
+        <button id="reload" class="icon" aria-label="Обновить список проектов" title="Обновить список проектов"><svg><use href="#refresh"/></svg></button>
+        <button id="add" class="icon" aria-label="Добавить проект" title="Добавить рабочий каталог" aria-controls="manual" aria-expanded="false"><svg><use href="#plus"/></svg></button>
+      </div>
+      <div id="manual" class="row" hidden>
+        <input id="directory" aria-label="Полный путь к рабочему каталогу" placeholder="C:\Проекты\Мой проект" spellcheck="false" autocomplete="off">
+        <button id="save" class="small">Добавить</button>
+      </div>
+      <select id="project"></select>
+      <div class="meta" id="folderRow" hidden><svg><use href="#folder"/></svg><span id="path"></span></div>
+      <label class="sessionLabel" for="thread">Сессия</label>
+      <select id="thread"></select>
+      <div class="row meta" id="timeRow" hidden>
+        <svg><use href="#clock"/></svg><span id="activity"></span>
+        <button id="details" class="small" aria-expanded="false" aria-controls="idRow" title="Показать полный Thread ID">ID<svg><use href="#arrow"/></svg></button>
+      </div>
+      <div id="idRow" class="row" hidden>
+        <input id="session" readonly aria-label="Thread ID">
+        <button id="copyId" class="icon" title="Копировать Thread ID" aria-label="Копировать Thread ID"><svg><use href="#copy"/></svg></button>
+      </div>
+      <div id="hint"></div>
+      <div class="row actions">
+        <button id="bind" disabled>Выбрать сессию</button>
+        <button id="unlink" class="icon" hidden title="Снять выбор сессии" aria-label="Снять привязку"><svg><use href="#unlinkIcon"/></svg></button>
+      </div>
+      <div id="confirm" class="row" hidden><span>Снять выбор сессии?</span><button id="remove" class="small">Снять</button><button id="cancel" class="small">Отмена</button></div>
+    </div>
+  </section>
+  <button id="diagnose" hidden>Сохранить диагностику DOM без текста</button>
+  <div id="task" hidden>
+    <div id="modes" role="group" aria-label="Режим передачи">
+      <button id="job" aria-pressed="true">Задание</button>
+      <button id="correction" aria-pressed="false">Дополнение / корректировка</button>
+    </div>
+    <div id="scope" role="group" aria-label="Содержимое">
+      <button id="whole" aria-pressed="false">Весь чат</button>
+      <button id="single" aria-pressed="true">Сообщение</button>
+      <button id="blocks" aria-pressed="false">Выбранные блоки</button>
+    </div>
+    <button id="messagesToggle" class="small" aria-expanded="true" aria-controls="selection">
+      <span id="listTitle">Сообщения</span><span id="count"></span><svg><use href="#arrow"/></svg>
+    </button>
+    <div id="selection">
+      <div class="row" id="tools">
+        <button class="small" id="earlier" title="Показать более ранние сообщения">Ранее ↑</button>
+        <button class="small" id="all">Выбрать все</button>
+        <button class="small" id="none">Очистить</button>
+      </div>
+      <div id="messages" role="group" aria-label="Сообщения чата"></div>
+      <button id="fragment" class="small" hidden disabled>Добавить выделенный фрагмент</button>
+    </div>
+    <div class="row caption">
+      <label for="text">Итоговый пакет</label><span id="draftState" class="state" data-state="draft" hidden>Черновик</span>
+      <button id="resetText" class="small" hidden>Сбросить правку</button>
+      <button id="changeText" class="small" aria-pressed="false"><svg><use href="#pen"/></svg><span>Править</span></button>
+    </div>
+    <textarea spellcheck="false" id="text" readonly dir="auto" placeholder="Выбери одно или несколько сообщений"></textarea>
+  </div>
+  <section id="result" hidden>
+    <strong>Последний ответ Codex</strong>
+    <pre id="answer" dir="auto"></pre>
+  </section>
+  </div>
+  <footer>
+    <div id="notice" role="status"></div>
+    <div id="status" role="status"></div>
+    <button id="send" disabled><svg><use href="#plane"/></svg>Передать в Codex</button>
+  </footer>
+</main>
+</body>
+</html>

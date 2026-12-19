@@ -17,7 +17,7 @@
 
 | Step | Action |
 | :-- | :-- |
-| 1 | Bind a ChatGPT conversation to a Codex project and thread. |
+| 1 | Choose a Codex project and thread from any saved ChatGPT conversation. |
 | 2 | Select messages, individual blocks or a custom text fragment. |
 | 3 | Review the outgoing Markdown package and explicitly send it. |
 | 4 | Track outgoing tasks and receive Codex reports in the Edge sidebar. |
@@ -26,20 +26,20 @@
 ### Current capabilities
 
 - Native Microsoft Edge sidebar with light and dark themes.
-- Persistent conversation-to-thread bindings, using thread UUIDs rather than titles alone.
+- Your last explicitly selected destination persists across chats. Check the thread UUID before sending.
 - Selection of messages and individual content blocks; editable Markdown preview.
 - Native Messaging bridge and Codex Desktop queue transport without taking over an active session.
 - Outgoing and incoming task panels, local SQLite history and duplicate protection.
 - Read-only retrieval of existing thread results through Codex App Server; no automatic submission to ChatGPT.
-- Header conflict checks to reduce accidental delivery to an unrelated project.
+- Cross-project transfer in conversation order. Message headers do not determine or block the destination.
 
 ### Project status
 
-**0.8 — development preview / acceptance in progress.** The local build has passed automated checks and reading existing Codex reports. Outgoing delivery has been confirmed in real use for EXPC IPBan; end-to-end delivery of new reports is still under acceptance. A known false header conflict can occur when a project name differs only by hyphens and spaces. The first accepted distribution and source snapshot will be published separately. No downloadable release or installation package is claimed yet.
+**0.9** · [Windows x64 ZIP](Distrib/CoBr-0.9.zip) · [SHA-256](Distrib/CoBr-0.9.zip.sha256) · [Installation and updates](Distrib/INSTALL.txt). Check the selected thread and preview before sending. A queue receipt confirms queueing only.
 
 ### Platform and privacy
 
-Designed for Windows, Microsoft Edge and Codex Desktop. CoBr uses a local native host and a local SQLite database. Task and report text is stored locally in readable form in the current preview; protect the Windows account and database accordingly. Do not publish personal conversations, session UUIDs, credentials or local bindings. This repository will contain public project files, not personal runtime data.
+Designed for Windows, Microsoft Edge and Codex Desktop. CoBr uses a local native host and a local SQLite database. Task and report text is stored locally in readable form; protect the Windows account and database accordingly. Do not publish personal conversations, session UUIDs, credentials or local bindings. The distribution excludes local databases and personal runtime data.
 
 ### Roadmap
 
@@ -47,8 +47,8 @@ Designed for Windows, Microsoft Edge and Codex Desktop. CoBr uses a local native
 - [x] Native Edge sidebar and selective content transfer.
 - [x] Incoming/outgoing task views and report retrieval in the development build.
 - [ ] Complete real two-way acceptance across projects.
-- [ ] Resolve remaining false project-header conflicts.
-- [ ] Publish the first accepted source snapshot, installation instructions and release package.
+- [x] Remove content-based routing and header conflicts.
+- [x] Prepare the source snapshot, installation instructions and distribution.
 - [ ] Extend the project dashboard and roadmap tracking.
 
 ## Русский
@@ -59,7 +59,7 @@ Designed for Windows, Microsoft Edge and Codex Desktop. CoBr uses a local native
 
 | Этап | Действие |
 | :-- | :-- |
-| 1 | Привязка чата ChatGPT к проекту и сессии Codex. |
+| 1 | Выбор проекта и сессии Codex из любого сохранённого чата ChatGPT. |
 | 2 | Выбор отдельных сообщений, блоков или выделенного фрагмента. |
 | 3 | Проверка итогового пакета Markdown и подтверждение отправки. |
 | 4 | Контроль исходящих заданий и получение ответов в правой панели Edge. |
@@ -68,20 +68,20 @@ Designed for Windows, Microsoft Edge and Codex Desktop. CoBr uses a local native
 ### Возможности
 
 - Штатная правая панель Microsoft Edge, светлая и тёмная темы.
-- Постоянные привязки чатов к Thread UUID Codex, а не только к названию проекта.
+- Последняя выбранная сессия сохраняется при смене чата. Перед отправкой можно проверить Thread UUID.
 - Выбор блоков и редактируемый предпросмотр Markdown.
 - Локальный Native Messaging и штатная очередь Codex Desktop без захвата активной сессии.
 - Вкладки «Исходящие» и «Входящие», история SQLite и защита от дублирования.
 - Чтение результатов через Codex App Server без возобновления сессии; без автоматической отправки в ChatGPT.
-- Проверка заголовков для предотвращения ошибочной маршрутизации.
+- Передача между проектами в порядке сообщений чата. Заголовки не определяют адресата и не блокируют отправку.
 
 ### Состояние проекта
 
-**0.8 — предварительная версия, идёт приёмка.** Локальная сборка прошла автоматические проверки и чтение существующих отчётов Codex. Отправка задания в EXPC IPBan подтверждена в реальной работе; получение новых ответов по полному двустороннему циклу ещё проверяется. Известно ложное срабатывание защиты при различиях пробелов и дефисов в названии проекта. Исходники и дистрибутив первой принятой версии будут опубликованы отдельно. Готового релиза для скачивания пока нет.
+**0.9** · [ZIP для Windows x64](Distrib/CoBr-0.9.zip) · [SHA-256](Distrib/CoBr-0.9.zip.sha256) · [Установка и обновление](Distrib/INSTALL.txt). Перед отправкой проверь сессию и итоговый пакет. Квитанция подтверждает только постановку в очередь.
 
 ### Платформа и конфиденциальность
 
-Windows, Microsoft Edge и Codex Desktop. CoBr использует локальный Native Messaging и SQLite. В текущей предварительной версии текст заданий и отчётов хранится локально в открытом виде; обеспечь защиту учётной записи Windows и базы данных. Не публикуй переписку, UUID личных сессий, секреты и рабочие привязки.
+Windows, Microsoft Edge и Codex Desktop. CoBr использует локальный Native Messaging и SQLite. Текст заданий и отчётов хранится локально в открытом виде; обеспечь защиту учётной записи Windows и базы данных. Не публикуй переписку, UUID личных сессий, секреты и рабочие привязки.
 
 ### Дорожная карта
 
@@ -89,8 +89,8 @@ Windows, Microsoft Edge и Codex Desktop. CoBr использует локаль
 - [x] Правая панель Edge и выбор содержимого.
 - [x] Исходящие, входящие и чтение отчётов в предварительной сборке.
 - [ ] Полная двусторонняя ручная приёмка на нескольких проектах.
-- [ ] Устранение оставшихся ложных конфликтов заголовков.
-- [ ] Публикация первой принятой версии, инструкции и дистрибутива.
+- [x] Удаление маршрутизации по тексту и конфликтов заголовков.
+- [x] Подготовка исходников, инструкции и дистрибутива.
 - [ ] Расширение центра управления проектами и дорожными картами.
 
 ---

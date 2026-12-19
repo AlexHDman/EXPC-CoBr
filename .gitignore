@@ -1,0 +1,14 @@
+/.local/
+/agent/*.exe
+/agent/*.pdb
+/tests/.tmp/
+/dist/
+/node_modules/
+*.log
+*.sqlite*
+*.db
+.env
+.env.*
+*.pem
+*.pfx
+*.key
