@@ -27,7 +27,7 @@ async function capture(options = {}) {
   const role = '[data-message-role],[data-message-author-role],[data-turn="assistant"],[data-turn="user"],[data-conversation-role]';
   const user = '[data-message-role="user"],[data-message-author-role="user"],[data-turn="user"],' +
     '[data-conversation-role="user"],[data-chatgpt-search-unit-key$=":user"],' +
-    '[data-user-message-bubble],.bg-user-message,.rich-text-user-turn';
+    '[data-user-message-bubble],[data-user-transcript],.bg-user-message,.rich-text-user-turn';
   const assistantUnit = '[data-chatgpt-search-unit-key$=":assistant"]';
   const response = '[data-response-body]';
   const styled = '[data-markdown-text-style="assistant-message"]';
@@ -84,7 +84,10 @@ async function capture(options = {}) {
     }
 
     // Search metadata can belong to a sibling row. Join only within this pair.
-    const owner = unit || author;
+    // A typed transcript identifies the assistant by itself. A generic
+    // voice caption still requires a verified role or a conversation unit.
+    const spoken = tail.closest('[data-assistant-transcript]');
+    const owner = unit || author || (spoken && later(spoken) && !spoken.closest(skip) ? spoken : null);
     const keys = ids(unit);
     const foreign = markers.filter(el => el.matches('[data-chatgpt-search-unit-key$=":user"]')).flatMap(ids);
     let root = owner;
@@ -123,6 +126,7 @@ async function capture(options = {}) {
     if (containers.some(el => foreign.includes(el.dataset.responseBody))) return { error: 'OWNERSHIP' };
     let bodies = roots(bodySelector);
     if (!bodies.length) bodies = roots(transcript);
+    if (!bodies.length && root.querySelector(writing) && owner && !root.querySelector(interim)) bodies=[root];
     if (!bodies.length && containers.length && !containers[0].querySelector(interim)) bodies = containers;
     if (!bodies.length) return { error: root.querySelector(interim) ? 'NO_FINAL' : 'NO_BODY' };
     if (containers.length && bodies.some(el => !containers[0].contains(el) && !el.contains(containers[0]))) {
@@ -134,7 +138,7 @@ async function capture(options = {}) {
     const message = JSON.stringify([tail.closest('[data-turn-key]')?.dataset.turnKey,
       tail.closest('[data-turn-id]')?.dataset.turnId, unit?.dataset.chatgptSearchUnitKey,
       owner?.dataset.messageId, owner?.id, containers[0]?.dataset.responseBody, keys]);
-    return { bodies, message, boxRoot: containers[0] };
+    return { bodies, message, boxRoot: containers[0] || (owner && root) };
   }
 
   const codeSelector = 'pre,.cm-content,[data-is-code-block-view="true"]';
@@ -142,13 +146,15 @@ async function capture(options = {}) {
     const lines = all(el, '.cm-line').filter(n => !n.closest(skip));
     if (lines.length) return lines.map(n => [...n.childNodes].filter(child => child.nodeName !== 'BR')
       .map(plain).join('')).join('\n');
-    const code = all(el, 'code').find(n => !n.closest(skip)) || el;
+    const code = all(el, 'code').find(n => !el.contains(n.closest(skip))) || el;
     function plain(n) {
       if (n.nodeType === Node.TEXT_NODE) return n.data;
       if (n.nodeType !== Node.ELEMENT_NODE || n.matches(skip) ||
           getComputedStyle(n).display === 'none' || getComputedStyle(n).visibility === 'hidden') return '';
       return n.tagName === 'BR' ? '\n' : [...n.childNodes].map(plain).join('');
     }
+    // The enclosing document can itself be editable. Restrict exclusion
+    // to descendants of this code node after its owner has been verified.
     return plain(code).replace(/\r\n?/g, '\n');
   }
   function fenceFor(s, min) {
@@ -175,8 +181,12 @@ async function capture(options = {}) {
     const exclude = [ui, hidden, user, interim, otherAuthor, codeSelector, units + ':not(' + assistantUnit + ')'].join(',');
     const scrolls = el => /^(auto|scroll)$/.test(getComputedStyle(el).overflowY);
     const candidates = all(root, boxSelector).filter(el => {
-      if (el.closest(exclude) || el.closest(response) !== root || el.querySelector(otherAuthor + ',' + response) ||
-          codeNodes.some(code => el.contains(code)) || el.parentElement.closest(editor)) return false;
+      const documentBlock=el.closest(writing);
+      const container=el.closest(response);
+      if ((!root.matches(response) && (!documentBlock || !root.contains(documentBlock))) ||
+          el.closest(exclude) || (container && container!==root) || el.querySelector(otherAuthor + ',' + response) ||
+          (codeNodes.some(code => el.contains(code)) && !documentBlock) || el.parentElement.closest(editor)) return false;
+      if (el.querySelector(incomplete)) return false;
       if (el.matches('textarea')) return el.readOnly;
       if (el.matches('[role="button"]')) return scrolls(el) && !!el.querySelector('p');
       if (el.matches(editor) && el.querySelector('p')) {
@@ -261,22 +271,23 @@ async function capture(options = {}) {
         (el.matches('[data-is-code-block-view="true"]') && !el.querySelector('pre,code,.cm-line')))) {
       return { error: 'INCOMPLETE' };
     }
+    if (boxRoot && all(boxRoot,writing).some(block=>block.querySelector(incomplete))) return {error:'INCOMPLETE'};
     const boxes = messageBoxes(boxRoot, codeNodes);
     const parts = bodies.map(el => ({ el, text: !el.childElementCount && !el.matches(skip+','+codeSelector)
       ? el.textContent : format(el, null, boxes).replace(/^\n\n|\n\n?$/g,'') }));
     for (const [el, text] of boxes) {
-      if (!bodies.some(body => body.contains(el))) parts.push({ el, text });
+      if (!bodies.some(body => body.contains(el) || el.contains(body))) parts.push({ el, text });
     }
     parts.sort((a,b) => after(a.el, b.el) ? 1 : -1);
     const formatted = parts.map(p => p.text).filter(Boolean).join('\n\n');
-    return formatted ? { text:formatted, message } : { error: 'EMPTY_BODY' };
+    return formatted ? { text:formatted, message, anchor:parts[0].el } : { error: 'EMPTY_BODY' };
   }
 
   // Only explicitly user-owned message bodies qualify. Never read a composer
   // or use a whole mixed-author turn as text. Restore the assistant filter
   // synchronously before resolving any other node.
   function userText(el) {
-    const foreign = assistantUnit + ',' + response + ',' + styled + ',[data-conversation-role="assistant"],' +
+    const foreign = '[data-assistant-transcript],' + assistantUnit + ',' + response + ',' + styled + ',[data-conversation-role="assistant"],' +
       '[data-message-role="assistant"],[data-message-author-role="assistant"],[data-turn="assistant"]';
     if (el.closest([controls, interim, foreign, incomplete, '[data-transcript-status="partial"]'].join(',')) ||
         el.matches(busy) ||
@@ -305,7 +316,7 @@ async function capture(options = {}) {
     return scroller || document.scrollingElement;
   }
   function collect(main, entries, streaming) {
-    const rows = outer(entries.filter(el => el.matches([group, role, user, assistantUnit].join(',')) &&
+    const rows = outer(entries.filter(el => el.matches([group, role, user, assistantUnit, '[data-assistant-transcript]'].join(',')) &&
       !el.closest(interim)));
     const items = [], counts = { user: 0, assistant: 0 };
     if (options.whole) chatScroll = transcriptScroller(rows[0]);
@@ -334,7 +345,10 @@ async function capture(options = {}) {
         if (!lastError && result.error !== 'WAIT_REPLY') lastError = result.error;
         continue;
       }
-      const anchor = markers.filter(el => el.matches(response + ',' + styled + ',' + assistantUnit)).at(-1) || row;
+      // A shared voice turn precedes both of its children in DOM order.
+      // Anchor the answer to its own content, never to the parent of the user.
+      const anchor = markers.some(el=>el.matches(user)) ? result.anchor :
+        markers.filter(el => el.matches(response + ',' + styled + ',' + assistantUnit)).at(-1) || row;
       add(anchor, 'assistant', result.text, result.message);
     }
     if (options.earlier && !moved && Math.min(counts.user, counts.assistant) < limit) {

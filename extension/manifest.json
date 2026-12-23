@@ -1,16 +1,22 @@
 {
   "manifest_version": 3,
   "name": "CoBr",
-  "version": "0.9",
+  "version": "1.0",
   "icons": {
-    "16": "icon16.png",
-    "32": "icon32.png",
-    "48": "icon48.png",
-    "128": "icon128.png"
+    "16": "icons/light-16.png",
+    "20": "icons/light-20.png",
+    "24": "icons/light-24.png",
+    "32": "icons/light-32.png",
+    "48": "icons/light-48.png",
+    "128": "icons/light-128.png"
   },
   "description": "CODEX-Bridge. Задания из ChatGPT в Codex Desktop, история и возврат финальных ответов.",
-  "side_panel": { "default_path": "popup.html" },
-  "optional_host_permissions": ["https://chatgpt.com/*"],
+  "side_panel": {
+    "default_path": "popup.html"
+  },
+  "optional_host_permissions": [
+    "https://chatgpt.com/*"
+  ],
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA9biZetmM8Too3EQMAX17kUZAbdXCAcjvrWwmMKTlZAxT03d+a4r6xYcO00qN7XFcQX5+jmtFZl1eZPRjVhd3BxTnDN8QZ5pVrusCdSMH9qn/I5ZxBeKkaZGqFQHNujzMC7JK1KLh/zxtN+ylU8dqPsOrAU3ibzJ9Onp34s4TQNUtNR9DhIYwCL8Ms6w+uIemuNuNwh+qRQqhAx4HTbpsENsNUvGDPMmKBJqF7rRCilpsphPYwD8BWHILGp13u9k1iNb6uokHaUcrDurvnH2JWQT/efwdc9Pj/0BDrSg2bvcD8fPWq4+qVMtU0RgEvmRIC3igzMGbzpqly81G8cv0LwIDAQAB",
   "permissions": [
     "activeTab",
@@ -18,14 +24,17 @@
     "nativeMessaging",
     "storage",
     "sidePanel",
-    "alarms"
+    "alarms",
+    "offscreen"
   ],
   "action": {
     "default_icon": {
-      "16": "icon16.png",
-      "32": "icon32.png",
-      "48": "icon48.png",
-      "128": "icon128.png"
+      "16": "icons/light-16.png",
+      "20": "icons/light-20.png",
+      "24": "icons/light-24.png",
+      "32": "icons/light-32.png",
+      "48": "icons/light-48.png",
+      "128": "icons/light-128.png"
     },
     "default_title": "CoBr · CODEX-Bridge"
   },

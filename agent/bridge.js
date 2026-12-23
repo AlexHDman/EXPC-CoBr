@@ -50,17 +50,34 @@ function openStore(filename) {
       'queueId TEXT UNIQUE,exitCode INTEGER,confirmedAt INTEGER);' +
     'CREATE TABLE IF NOT EXISTS destinations(target TEXT PRIMARY KEY,cwd TEXT NOT NULL,' +
       'threadId TEXT NOT NULL,stamp TEXT NOT NULL,selection TEXT);' +
+    'CREATE TABLE IF NOT EXISTS chat_choices(chat TEXT PRIMARY KEY,target TEXT,cwd TEXT,threadId TEXT,stamp TEXT NOT NULL);' +
     'CREATE UNIQUE INDEX IF NOT EXISTS one_destination ON destinations((1)) WHERE selection IS NOT NULL;');
   return db;
 }
 
 // Manual destinations are independent of titles and the legacy per-chat bindings.
 // A new selection rotates the proof, without losing outstanding jobs on the old target.
-function destination(db) {
+function destination(db,chat) {
+  if (chat!==undefined) {
+    const explicit=db.prepare('SELECT * FROM chat_choices WHERE chat=?').get(chat);
+    if (explicit) return explicit.target ? explicit : undefined; // unlink suppresses old suggestions
+    const saved=db.prepare('SELECT b.target,x.cwd,x.threadId,x.stamp FROM bindings b JOIN binding_details x USING(chat) WHERE b.chat=?').get(chat);
+    // 0.9 had a single global selection. Reuse it only with a receipt
+    // from this exact source. Conflicting historical choices need consent.
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='center_jobs'").get()) return saved;
+    const used=db.prepare(`SELECT DISTINCT z.target,z.cwd,z.threadId,z.stamp FROM destinations z
+      JOIN deliveries d ON d.target=z.target AND d.thread=z.threadId
+      JOIN center_jobs j ON j.delivery=d.id AND j.stamp=z.stamp AND j.cwd=z.cwd
+      JOIN queue_events q ON q.delivery=d.id
+      WHERE d.chat=? AND d.status IN ('queued','delivered') AND q.queueId IS NOT NULL`).all(chat);
+    if (used.some(r=>r.target!==(saved||used[0]).target)) return {ambiguous:true};
+    return saved || used[0];
+  }
   return db.prepare('SELECT * FROM destinations WHERE selection IS NOT NULL').get();
 }
 function route(db, profiles, chat, manual) {
-  const old = manual ? destination(db) : db.prepare('SELECT target FROM bindings WHERE chat=?').get(chat);
+  const previous = manual ? destination(db,manual==='chat'?chat:undefined) : db.prepare('SELECT target FROM bindings WHERE chat=?').get(chat);
+  const old = previous?.ambiguous ? undefined : previous;
   const saved = manual ? old : db.prepare('SELECT cwd,threadId,stamp FROM binding_details WHERE chat=?').get(chat);
   const options = profiles.filter(p=>!p.demo || (!manual && p.key===old?.target));
   const fixed = old && options.find(p=>p.key===old.target);
@@ -72,9 +89,9 @@ function route(db, profiles, chat, manual) {
   const history = state === 'bound' ? deliveryState(db, fixed, chat) : {};
   return {
     ...history,
-    state, current: describe(current),
+    state, current: describe(current), ambiguous:!!previous?.ambiguous,
     // New, unrelated catalog entries do not invalidate a confirmed destination.
-    revision: digest(chat, !!manual, old || null, saved || null, manual ? null : options.map(p => p.key).sort()),
+    revision: digest(chat, manual || false, previous || null, saved || null, manual ? null : options.map(p => p.key).sort()),
     options: options.map(p => ({ ...describe(p), allowed:true }))
   };
 }
@@ -100,7 +117,7 @@ function deliveryState(db, profile, chat) {
 // Bind a short-lived preview to the native-only random binding stamp. No
 // caller-supplied executable, directory, thread ID or session name is trusted.
 function queueProof(db, chat, target, revision, issued = Date.now(), manual = false) {
-  const row = manual ? destination(db) : db.prepare('SELECT title,cwd,threadId,stamp FROM bindings JOIN binding_details USING(chat) ' +
+  const row = manual ? destination(db,manual==='chat'?chat:undefined) : db.prepare('SELECT title,cwd,threadId,stamp FROM bindings JOIN binding_details USING(chat) ' +
     'WHERE chat=? AND target=?').get(chat,target);
   if (!row || (manual && row.target!==target) || !uuid.test(row.stamp) || !uuid.test(row.threadId)) throw Error('STALE_TARGET');
   return issued + '.' + digest('queue',row,chat,target,revision,issued);
@@ -120,7 +137,7 @@ function validate(msg) {
   const fields = { preview: [], addProject: ['directory'], bind: change, rebind: change,
     unbind: change, send: [...change, 'text', 'mode', 'parts', 'base', 'active', 'queueProof'] };
   if (typeof op !== 'string' || !Object.hasOwn(fields, op) ||
-      (msg.manual !== undefined && msg.manual !== true) ||
+      (msg.manual !== undefined && msg.manual !== true && msg.manual !== 'chat') ||
       Object.keys(msg).some(k => !['op', 'chat', 'title', 'manual', ...fields[op]].includes(k)) ||
       typeof chat !== 'string' || !uuid.test(chat) || typeof title !== 'string') {
     throw Error('INVALID');
@@ -160,7 +177,13 @@ async function handle(db, profiles, msg, dispatch = deliver, live) {
     db.exec('BEGIN IMMEDIATE');
     try {
       const state = check();
-      if (msg.manual) {
+      if (msg.manual==='chat') {
+        if (state==='bound' && op==='bind') throw Error('ALREADY_BOUND');
+        const p=op==='unbind'?null:profiles.find(p=>p.key===target);
+        db.prepare(`INSERT INTO chat_choices(chat,target,cwd,threadId,stamp) VALUES(?,?,?,?,?)
+          ON CONFLICT(chat) DO UPDATE SET target=excluded.target,cwd=excluded.cwd,threadId=excluded.threadId,stamp=excluded.stamp`)
+          .run(chat,p?.key??null,p?.cwd??null,p?.threadId??null,randomUUID());
+      } else if (msg.manual) {
         if (op==='unbind') {
           db.prepare('DELETE FROM destinations WHERE target=? AND selection IS NOT NULL').run(target);
         } else {

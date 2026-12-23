@@ -5,21 +5,22 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
-const manifest = require(path.join(require('./extension-dir'),'manifest.json'));
-assert.equal(manifest.version,'0.9');
+const bundle = path.resolve(__dirname,'..');
+const manifest = require(path.join(bundle ? path.join(bundle,'extension') : require('./extension-dir'),'manifest.json'));
+assert.equal(manifest.version,'1.0');
 const id = crypto.createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest('hex')
   .slice(0, 32).replace(/./g, c => String.fromCharCode(97 + parseInt(c, 16)));
 const origin = 'chrome-extension://' + id + '/';
 const root = path.resolve(__dirname, '..');
 
 
-function native(dir, msg, caller = origin) {
+function native(dir, msg, caller = origin, admitted = false) {
   const b = Buffer.from(JSON.stringify(msg)), n = Buffer.alloc(4);
   n.writeUInt32LE(b.length);
   const result = spawnSync(path.join(dir, 'agent/Host.exe'), [caller, '--parent-window=0'], {
     input: Buffer.concat([n, b]), windowsHide: true, timeout: 12000
   });
-  if (caller !== origin) {
+  if (caller !== origin && !admitted) {
     assert.equal(result.status, 2);
     assert.equal(result.stdout.length, 0);
     return;
@@ -35,8 +36,16 @@ const dir = fs.mkdtempSync(path.join(tmp, 'Мост ! '));
 fs.mkdirSync(path.join(dir, 'agent'));
 fs.mkdirSync(path.join(dir, '.local'));
 for (const file of ['Host.exe', 'bridge.js', 'catalog.js', 'codex.js', 'host.js', 'queue.js','center.js']) {
-  fs.copyFileSync(path.join(root, 'agent', file), path.join(dir, 'agent', file));
+  fs.copyFileSync(path.join(bundle || root, 'agent', file), path.join(dir, 'agent', file));
 }
+const storeOrigin='chrome-extension://'+'p'.repeat(32)+'/';
+native(dir,{op:'boxCounts'},storeOrigin);
+fs.writeFileSync(path.join(dir,'.local/expc.codexbridge.json'), JSON.stringify({
+  name:'expc.codexbridge',path:path.join(dir,'agent','Host.exe'),type:'stdio',allowed_origins:[origin,storeOrigin]
+}));
+assert.equal(native(dir,{op:'boxCounts'},storeOrigin,true).ok,true);
+native(dir,{op:'boxCounts'},storeOrigin+'x');
+native(dir,{op:'boxCounts'},storeOrigin.replace('pppp','bbbb'));
 const profiles = ['Alpha', 'Beta'].map(name => {
   const cwd = path.join(dir, name);
   fs.mkdirSync(cwd);
@@ -56,7 +65,7 @@ fs.appendFileSync(path.join(dir, 'agent/codex.js'), [
   'module.exports.withServer = async (_, run) => {',
   "  const data = require('../.local/profiles.json').map(p => ({ id: p.threadId,",
   "    sessionId: p.threadId, source: 'cli', cwd: p.cwd, name: p.name, updatedAt: 120 }));",
-  "  return run({ rpc: (op, params) => op === 'thread/list' ? { data } :",
+  "  return run({ rpc: (op, params) => op === 'project/list' ? { data:[] } : op === 'thread/list' ? { data } :",
   "    { thread: data.find(t => t.id === params.threadId) } });",
   '};'
 ].join('\n'));
@@ -98,7 +107,7 @@ for (const [i, p] of profiles.entries()) {
   const unbound = native(dir, { ...req, op: 'unbind', revision: bound.revision });
   assert.ok(!unbound.current && unbound.ok);
 }
-const qQueue = { chat:crypto.randomUUID(), title:'Alpha',manual:true };
+const qQueue = { chat:crypto.randomUUID(), title:'Alpha',manual:'chat' };
 const view = native(dir, { ...qQueue, op:'preview' });
 const route = native(dir, { ...qQueue, op:'bind', target:view.options[1].key, revision:view.revision });
 const text = 'PROJECT: '+profiles[0].cwd+'\n# Проверка 🛠️\n\n\x60\x60\x60js\n    "текст" + "\\\\"\n\x60\x60\x60\n! %PATH% & $() | > "end"\\';
@@ -158,12 +167,13 @@ const cases=[
   ['composed','é']
 ];
 for(const [i,[label,body]] of cases.entries()){
-  const src={manual:true,chat:crypto.randomUUID(),title:i%2?'Alpha':'Beta'};
+  const src={manual:'chat',chat:crypto.randomUUID(),title:i%2?'Alpha':'Beta'};
   let v=native(dir,{op:'preview',...src});
   const before=v.current;
   const dest=profiles[i%2];
   const pick=v.options.find(p=>p.threadId===dest.threadId);
-  if (before.key!==pick.key) v=native(dir,{op:'rebind',...src,target:pick.key,revision:v.revision});
+  assert.equal(before,undefined);
+  v=native(dir,{op:'bind',...src,target:pick.key,revision:v.revision});
   const reopen=native(dir,{op:'preview',...src,title:'other title'});
   assert.equal(reopen.current.threadId,dest.threadId);
   const queue=crypto.randomUUID();

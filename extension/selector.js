@@ -194,7 +194,7 @@ const composer = (() => {
     }
     draft = { id:crypto.randomUUID(),error,mode,scope,dirty,editing,text:payload(),
       limit:initial.limit,path:initial.path,base:base(),format:9,
-      selected:chosen().map(({key})=>({key,source:pinned.get(key),ranges:spans.get(key)})) };
+      selected:chosen().map(({key,author})=>({key,author,source:pinned.get(key),ranges:spans.get(key)})) };
     return chrome.storage.session.set({[savedKey]:draft});
   }
   async function restore() {
@@ -230,7 +230,12 @@ const composer = (() => {
       }
       mode=draft.mode;
       scope=draft.scope || 'single';
-      for (const m of draft.selected) {
+      const claimed=new Set();
+      for (const stored of draft.selected) {
+        const mapped=resolveKey(list(),stored);
+        if (!mapped || claimed.has(mapped)) stale=true;
+        const m={...stored,key:mapped || stored.key};
+        claimed.add(m.key);
         pinned.set(m.key,m.source);
         if (m.ranges) { spans.set(m.key,m.ranges); expanded.add(m.key); }
         else selectedKeys.add(m.key);
@@ -247,9 +252,23 @@ const composer = (() => {
     const first=$('messages').querySelector('input:checked');
     $('messages').scrollTop=first ? first.parentElement.offsetTop-$('messages').offsetTop : $('messages').scrollHeight;
   }
+  // Rehydration can replace voice/message IDs. Never substitute new text
+  // for the preview or match a different author merely by row position.
+  function resolveKey(messages,source) {
+    const same=messages.find(m=>m.key===source.key && (!source.author || m.author===source.author));
+    if (same) return same.key;
+    const exact=messages.filter(m=>m.author===source.author && m.text===source.source);
+    if (exact.length===1) return exact[0].key;
+  }
   function sourcesAvailable(page) {
-    const keys=new Set(page.messages.map(m=>m.key));
-    return [...selectedKeys,...spans.keys()].every(key=>keys.has(key));
+    const used=new Set();
+    for(const key of [...selectedKeys,...spans.keys()]){
+      const author=list().find(m=>m.key===key)?.author;
+      const mapped=resolveKey(page.messages,{key,author,source:pinned.get(key)});
+      if (!mapped || used.has(mapped)) return false;
+      used.add(mapped);
+    }
+    return true;
   }
   function reportDraft() {
     if (!draft?.error || stale) return;
@@ -361,5 +380,5 @@ const composer = (() => {
     mode = 'task';
     setAll(false);
   }
-  return { init, restore, reportDraft, update, sourcesAvailable, outgoing, remember, enabled, queued };
+  return { init, restore, redraw(){draw();update();}, reportDraft, update, sourcesAvailable, outgoing, remember, enabled, queued };
 })();

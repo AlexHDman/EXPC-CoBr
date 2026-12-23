@@ -1,4 +1,5 @@
 'use strict';
+if (typeof importScripts==='function') importScripts('theme-icon.js','history.js');
 // An alarm survives panel/tab closure. No page access or queue operations
 // are available through this fixed background request.
 if (chrome.alarms) {
@@ -13,8 +14,7 @@ if (chrome.alarms) {
     if (event.name!==alarm || pending) return;
     pending = true;
     try {
-      const result = await chrome.runtime.sendNativeMessage('expc.codexbridge',{op:'boxSync'});
-      if (result?.ok) await chrome.storage.session.set({centerUpdate:{at:Date.now(),counts:result.counts,errors:result.errors}});
+      await historyStore.sync('alarm');
     } catch { /* No retry or delivery claim. The next alarm reads SQLite again. */ }
     finally { pending = false; }
   });
@@ -50,6 +50,11 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       }
       if (result.ok && result.answer) await chrome.storage.session.set({ [key]: result.answer });
     } catch { /* A cache failure cannot change delivery status. */ }
+    // A send can finish while the history tab is open, or after the
+    // originating panel has closed. Publish only an invalidation signal.
+    if (result.queueId || !result.ok) {
+      try { await chrome.storage.session.set({centerDirty:crypto.randomUUID(),centerPosted:crypto.randomUUID()}); } catch {}
+    }
     respond(result);
   }
   if (live || msg.active) {

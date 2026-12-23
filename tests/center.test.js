@@ -157,14 +157,57 @@ test('a later manual input in the same turn makes the reply ambiguous',async t=>
   assert.equal((await f.list()).rows.length,0);
   assert.equal((await f.list('out')).rows[0].state,'unknown');
 });
-test('a shared thread never forwards one answer to two chats',async t=>{
+test('shared thread routes separate answers exclusively by original delivery chat even in a single turn',async t=>{
   const f=setup(t);
-  await f.add(0,'first');
-  await f.add(0,'second');
+  const a=await f.add(0,'first'), b=await f.add(0,'second'), c=await f.add(0,'third',a.chat);
+  a.turn.items.push(...b.turn.items,...c.turn.items);
+  f.histories.set(a.p.threadId,[a.turn]);
+  a.turn.status='interrupted';
+  a.turn.completedAt=null;
+  await f.run();
+  assert.ok((await f.list('out')).rows.every(r=>r.state==='unknown'));
+  f.db().exec("UPDATE center_jobs SET state='failed'");
+  f.restart();
+  a.turn.status='completed';
+  await f.run();
+  await f.run();
+  const rows=(await f.list()).rows;
+  assert.equal(rows.length,3);
+  for (const orig of [a,b,c]) {
+    const r=rows.find(x=>x.queueId===orig.qid);
+    assert.equal(r.itemId,orig===a?a.turn.items[4].id:orig.turn.items.at(-1).id);
+    assert.equal((await f.box({op:'boxReturn',id:r.id})).chat,orig.chat);
+  }
+  f.db().exec("UPDATE center_answers SET chat=''");
+  await assert.rejects(f.box({op:'boxReturn',id:rows[0].id}),/STALE_TARGET/);
+});
+test('a single final after mixed chat inputs and ambiguous multiple finals are quarantined',async t=>{
+  const f=setup(t);
+  const a=await f.add(0,'first'), b=await f.add(0,'second');
+  a.turn.items.splice(1,0,b.turn.items[0]);
+  f.histories.set(a.p.threadId,[a.turn]);
+  const z=await f.add(1,'ambiguous');
+  z.turn.items.push({...z.turn.items.at(-1),id:randomUUID()});
+  await f.run();
   await f.run();
   assert.equal((await f.list()).rows.length,0);
   assert.ok((await f.list('out')).rows.every(r=>r.state==='unknown'));
 });
+test('migrate a 0.9 inbox atomically during a new reservation without losing read flags',async t=>{
+  const f=setup(t);
+  const a=await f.add(0,'one');
+  await f.run();
+  await f.box({op:'boxRead',id:1,box:'in'});
+  const db=f.db();
+  const before=db.prepare('SELECT * FROM center_answers').all();
+  const sql=db.prepare("SELECT sql FROM sqlite_master WHERE name='center_answers'").get().sql;
+  db.exec('ALTER TABLE center_answers RENAME TO previous;'+sql.replace('UNIQUE(thread,itemId)','UNIQUE(thread,itemId),UNIQUE(thread,turnId)')+
+    ';INSERT INTO center_answers SELECT * FROM previous;DROP TABLE previous;');
+  await f.add(0,'two',a.chat);
+  assert.deepEqual(db.prepare('SELECT * FROM center_answers').all(),before);
+  assert.equal(db.prepare('SELECT count(*) n FROM center_jobs').get().n,2);
+});
+
 test('only authoritative running, decision and failure states, invalid operations rejected',async t=>{
   const f=setup(t);
   const {turn,p}=await f.add(1,'task');
@@ -217,4 +260,191 @@ test('two source chats share an explicit destination, replies route by receipt a
     const result=await f.box({op:'boxReturn',id:item.id});
     assert.equal(result.chat,chats[Number(item.snippet.at(-1))]);
   }
+});
+test('new random chats are independent during active tasks, before and after changing a confirmed choice',async t=>{
+  const f=setup(t);
+  const [p,q]=f.profiles;
+  const chats=[randomUUID(),randomUUID(),randomUUID()];
+  const call=(i,op='preview',extra={},run)=>handle(f.db(),f.profiles,{op,chat:chats[i],title:'',manual:'chat',...extra},run);
+  const bind=async(i,dest)=>{
+    const view=await call(i);
+    return call(i,view.current?'rebind':'bind',{target:dest.key,revision:view.revision});
+  };
+  for(const i of [0,1]){
+    assert.equal((await call(i)).state,'unbound');
+    const v=await bind(i,p), text=randomUUID(), chat=chats[i], queueId=randomUUID();
+    const proof=queueProof(f.db(),chat,p.key,v.revision,Date.now(),'chat');
+    await call(i,'send',{text,queueProof:proof,revision:v.revision,target:p.key},(dest,body,reserve)=>{
+      reserve();return {queueId,status:'queued',exitCode:0};
+    });
+    f.histories.get(p.threadId).unshift({id:randomUUID(),status:'inProgress',items:[
+      {id:randomUUID(),type:'userMessage',startedAtMs:Date.now(),content:[{type:'text',text}]},
+      {id:randomUUID(),type:'agentMessage',phase:'final_answer',text:'reply-'+i,completedAtMs:Date.now()+5}
+    ]});
+  }
+  f.threads.get(p.threadId).status.type='active';
+  await f.run();
+  const out=(await f.list('out')).rows;
+  assert.equal(new Set(out.map(r=>r.packetId)).size,2);
+  assert.ok(out.every(r=>r.state==='running'));
+  assert.equal((await call(2)).state,'unbound');
+  await bind(2,q);
+  await bind(0,q);
+  f.restart();
+  for(const i of [0,1,2])assert.equal((await call(i)).current.key,[q,p,q][i].key);
+  for(const turn of f.histories.get(p.threadId))turn.status='completed';
+  await Promise.all([f.run(),f.run()]);
+  const inbox=(await f.list()).rows;
+  assert.equal(inbox.length,2);
+  for(const r of inbox) {
+    const route=await f.box({op:'boxReturn',id:r.id});
+    assert.equal(route.chat,chats[Number(r.snippet.at(-1))]);
+    assert.equal(route.thread,p.threadId);
+    assert.equal(route.packetId,out.find(x=>x.chat===route.chat).packetId);
+  }
+  f.db().prepare('UPDATE deliveries SET chat=? WHERE id=?').run(chats[2],inbox[0].id);
+  await assert.rejects(f.box({op:'boxReturn',id:inbox[0].id}),/STALE_TARGET/);
+});
+test('bounded history isolates an old unresolved packet instead of blocking recent results',async t=>{
+  const f=setup(t);
+  const a=await f.add(0,'old');
+  f.db().exec('UPDATE center_jobs SET created=created-86400000');
+  const data=f.histories.get(a.p.threadId);
+  for(let i=0;i<23;i++)data.unshift({...a.turn,completedAt:Math.floor(Date.now()/1000)-20,id:randomUUID(),items:[]});
+  const b=await f.add(0,'recent',a.chat);
+  await f.run();
+  const page=await f.list('out');
+  assert.equal(page.rows.find(r=>r.queueId===b.qid).state,'completed');
+  assert.equal(page.rows.find(r=>r.queueId===a.qid).state,'unknown');
+});
+test('legacy confirmed mapping, unlink, ambiguous historic choices and no fallback to global selection',async t=>{
+  const f=setup(t);
+  const a=await f.add(0,'old');
+  const [p,q]=f.profiles;
+  const call=(chat,op='preview',extra={})=>handle(f.db(),f.profiles,{op,chat,title:'',manual:'chat',...extra});
+  const first=await call(a.chat);
+  assert.equal(first.current.key,p.key);
+  await call(a.chat,'unbind',{target:p.key,revision:first.revision});
+  assert.equal((await call(a.chat)).state,'unbound');
+  assert.equal(f.db().prepare('SELECT count(*) n FROM bindings').get().n,1);
+  const chat=randomUUID();
+  const global=(op,params={},send)=>handle(f.db(),f.profiles,{op,chat,title:'',manual:true,...params},send);
+  for (const dest of [p,q]) {
+    const v=await global('preview');
+    const {revision}=await global(v.current?'rebind':'bind',{target:dest.key,revision:v.revision});
+    assert.equal((await call(randomUUID())).state,'unbound');
+    await global('send',{text:randomUUID(),target:dest.key,revision,
+      queueProof:queueProof(f.db(),chat,dest.key,revision,Date.now(),true)},(_,body,reserve)=>{
+      reserve();return {status:'queued',exitCode:0,queueId:randomUUID()};
+    });
+    if(dest===p)assert.equal((await call(chat)).current.key,p.key);
+  }
+  const v=await call(chat);
+  assert.ok(v.ambiguous && !v.current);
+  await call(chat,'bind',{target:q.key,revision:v.revision});
+  assert.equal((await call(chat)).current.key,q.key);
+});
+
+test('imported digest recognizes legacy whitespace only for a single input, modern bodies stay exact',async t=>{
+  const f=setup(t);
+  const a=await f.add(0,'legacy');
+  const b=await f.add(1,'new');
+  f.db().prepare('UPDATE center_jobs SET body=NULL WHERE delivery=(SELECT delivery FROM queue_events WHERE queueId=?)').run(a.qid);
+  for(const item of [a,b])item.turn.items[0].content[0].text+='\r\n';
+  await f.run();
+  assert.deepEqual((await f.list()).rows.map(r=>r.chat),[a.chat]);
+  assert.equal((await f.box({op:'boxCounts',chat:a.chat,queueId:a.qid})).delivery,'completed');
+  assert.equal((await f.box({op:'boxCounts',chat:b.chat,queueId:a.qid})).delivery,undefined);
+  assert.equal((await f.box({op:'boxCounts',chat:b.chat,queueId:b.qid})).delivery,'queued');
+  await assert.rejects(f.box({op:'boxCounts',queueId:b.qid}),/INVALID/);
+});
+test('ambiguous historical normalized digest and exact packet belonging to another chat stay isolated',async t=>{
+  const f=setup(t);
+  const a=await f.add(0,'old');
+  const b=await f.add(0,'old\n');
+  f.db().prepare('UPDATE center_jobs SET body=NULL WHERE delivery=(SELECT delivery FROM queue_events WHERE queueId=?)').run(a.qid);
+  f.histories.set(a.p.threadId,[b.turn]);
+  await f.run();
+  assert.equal((await f.list()).rows.length,0);
+  assert.ok((await f.list('out')).rows.every(r=>r.state==='unknown'));
+});
+test('only a confirmed terminal reply can disambiguate preceding async finals',async t=>{
+  const f=setup(t);
+  const {turn}=await f.add(0,'long run');
+  const end=turn.items.at(-1);
+  const asyncItem={...end,id:randomUUID(),text:'progress',completedAtMs:end.completedAtMs-20,delivery:'async'};
+  turn.items.splice(-1,0,asyncItem,{type:'reasoning',text:'PRIVATE'});
+  const none=async()=>{await f.run();assert.equal((await f.list()).rows.length,0);};
+  await none(); // missing metadata
+  end.delivery=null;
+  turn.completedAt=Math.floor(end.completedAtMs/1000)-2;
+  await none();
+  turn.completedAt=Math.floor(end.completedAtMs/1000);
+  turn.items.push({type:'commandExecution'});
+  await none();
+  turn.items.pop();
+  asyncItem.delivery=null;
+  await none();
+  asyncItem.delivery='async';
+  await f.run();await f.run();
+  const rows=(await f.list()).rows;
+  assert.deepEqual(rows.map(r=>r.itemId),[end.id]);
+  assert.equal(rows[0].snippet,end.text);
+});
+test('async question, Desktop follow-up and terminal report repair an existing receipt, keeping original item',async t=>{
+  const f=setup(t);
+  const {turn,chat}=await f.add(0,'pending answer');
+  const finish=turn.items.at(-1);
+  const interim={...finish,id:randomUUID(),text:'question',delivery:'async',questions:[{}],completedAtMs:finish.completedAtMs-30};
+  finish.delivery=null;
+  turn.completedAt=Math.floor(finish.completedAtMs/1000);
+  turn.items.splice(-1,0,interim,{id:randomUUID(),type:'userMessage',startedAtMs:finish.completedAtMs-15,content:[{type:'text',text:'choice'}]});
+  const db=f.db();
+  const job=(await f.list('out')).rows[0];
+  db.prepare('INSERT INTO center_answers(thread,turnId,itemId,chat,target,body,created) SELECT thread,?,?,chat,target,?,? FROM deliveries WHERE id=?')
+    .run(turn.id,interim.id,interim.text,interim.completedAtMs,job.id);
+  db.prepare("UPDATE center_jobs SET answerId=1,state='completed',turnId=?,inputId=? WHERE delivery=?")
+    .run(turn.id,turn.items[0].id,job.id);
+  f.restart();
+  await f.run();
+  const r=await f.list();
+  assert.deepEqual(r.rows.map(x=>x.itemId),[finish.id]);
+  assert.equal(r.counts.in,1);
+  assert.equal((await f.box({op:'boxReturn',id:job.id})).chat,chat);
+  assert.equal(f.db().prepare('SELECT body FROM center_answers WHERE id=1').get().body,interim.text);
+  await f.run();assert.equal((await f.list()).rows.length,1);
+});
+test('a question cannot masquerade as completion or bypass the cross-chat fence',async t=>{
+  const f=setup(t);
+  const a=await f.add(0,'one');
+  const end=a.turn.items.at(-1);
+  end.delivery='async';end.questions=[{}];
+  await f.run();assert.equal((await f.list()).rows.length,0);
+  const b=await f.add(0,'two');
+  const last=b.turn.items.at(-1);
+  last.delivery=null;last.completedAtMs=end.completedAtMs+100;
+  a.turn.items.push(...b.turn.items);
+  a.turn.completedAt=Math.floor(last.completedAtMs/1000);
+  f.histories.set(a.p.threadId,[a.turn]);
+  await f.run();
+  assert.equal((await f.list()).rows.length,0);
+});
+test('a pinned delivery can resume an older page after a restart',async t=>{
+  const f=setup(t);
+  const a=await f.add(0,'paged');
+  a.turn.status='inProgress';
+  await f.run();
+  a.turn.status='completed';
+  f.db().exec('UPDATE center_jobs SET created=created-60000');
+  a.turn.completedAt-=30;
+  for(const item of a.turn.items){
+    if(item.startedAtMs)item.startedAtMs-=30000;
+    if(item.completedAtMs)item.completedAtMs-=30000;
+  }
+  const turns=f.histories.get(a.p.threadId);
+  for(let n=0;n<32;n++)turns.unshift({...a.turn,id:randomUUID(),items:[]});
+  await f.run();f.restart();
+  const recent=await f.add(0,'newer',a.chat);
+  await f.run();
+  assert.deepEqual(new Set((await f.list()).rows.map(r=>r.itemId)),new Set([a.turn.items.at(-1).id,recent.turn.items.at(-1).id]));
 });

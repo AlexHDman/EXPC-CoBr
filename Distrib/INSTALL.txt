@@ -1,4 +1,4 @@
-EXPC-CoBr 0.9 | Windows x64 | Microsoft Edge + Codex Desktop
+EXPC-CoBr 1.0 | Windows x64 | Microsoft Edge + Codex Desktop
 
 EN
 
@@ -10,7 +10,7 @@ Requirements
   the npm package layout specified in agent/codex.js for App Server reads.
 
 First installation
-1. Compare the ZIP SHA-256 with CoBr-0.9.zip.sha256. Extract the ZIP into
+1. Compare the ZIP SHA-256 with SHA256SUMS.txt. Extract the ZIP into
    a permanent, user-writable folder. Keep agent, extension and tools together.
 2. Open PowerShell in that folder. Run .\tools\register.ps1 -CheckOnly.
    To register the native host for this Windows user, run .\tools\register.ps1.
@@ -19,8 +19,8 @@ First installation
    select the extension folder. Pin CoBr. Open a saved chat on chatgpt.com.
 4. Click the icon. Optional site access lets the open panel follow the active
    chat. Choose the project and thread and check the directory and UUID.
-   The last confirmed destination persists across chats. The message header
-   never changes it. Select the messages and review the complete preview.
+   Each saved chat has its own confirmed choice. A new chat needs a selection.
+   Headers never change it. Select the messages and review the complete preview.
 5. Only “Передать в Codex” initiates a transfer. A queue receipt confirms
    queueing only. Check Desktop if the result is uncertain. There is no
    automatic retry. Returning a report to ChatGPT only fills an empty draft.
@@ -47,7 +47,7 @@ RU
   Путь для чтения через App Server указан в agent/codex.js.
 
 Первая установка
-1. Сверь SHA-256 архива с CoBr-0.9.zip.sha256. Распакуй архив в постоянную
+1. Сверь SHA-256 архива с SHA256SUMS.txt. Распакуй архив в постоянную
    папку с правом записи. Сохрани вместе каталоги agent, extension и tools.
 2. В PowerShell из этой папки выполни .\tools\register.ps1 -CheckOnly.
    Для регистрации локального агента текущего пользователя выполни
@@ -57,8 +57,8 @@ RU
    распакованное расширение» и укажи папку extension. Закрепи CoBr.
 4. Открой сохранённый чат на chatgpt.com и нажми значок. Авточтение при
    открытой панели требует дополнительного разрешения на этот сайт.
-   Выбери проект и сессию, проверь каталог и UUID. Смена чата и заголовок
-   задания не меняют адресата. Отметь сообщения и проверь итоговый пакет.
+   Выбери проект и сессию, проверь каталог и UUID. Адресат запоминается
+   отдельно для каждого чата. Заголовок не влияет на маршрут. Отметь сообщения и проверь итоговый пакет.
 5. Отправку запускает только «Передать в Codex». Квитанция подтверждает
    постановку в очередь. При неопределённом результате проверь Desktop.
    Автоповтора нет. Возврат отчёта в ChatGPT заполняет пустой черновик.
@@ -76,3 +76,10 @@ RU
 её и профили другим людям. Лимит команды Windows составляет 32 767 единиц
 UTF-16 вместе с путями и экранированием. Текст передаётся аргументом
 процесса. Не включай в него секреты.
+
+1.0
+Click the version number for About and Auto / Light / Dark. If Edge reports
+a different site color scheme, choose the matching toolbar icon manually.
+Номер версии открывает сведения и выбор Auto / Light / Dark. Если Edge
+сообщает другую схему страниц, выбери вариант для панели вручную.
+Read PRIVACY.md before enabling access. Прочти PRIVACY.md перед выдачей доступа.

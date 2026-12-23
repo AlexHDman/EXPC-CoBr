@@ -33,7 +33,7 @@
 <header>
   <img id="logo" src="header.png" width="90" height="60" alt="CoBr">
   <div class="brand">CODEX-Bridge</div>
-  <span id="version"></span>
+  <button id="version" class="small" title="О CoBr и значок панели" aria-haspopup="dialog"></button>
   <button class="icon" id="theme" title="Переключить тему" aria-label="Переключить тему"><svg><use href="#moon"/></svg></button>
 </header>
 <nav id="sections" aria-label="Центр заданий">
@@ -44,7 +44,6 @@
 <section id="mailbox" hidden>
   <div class="row">
     <select id="projectFilter" aria-label="Фильтр по проекту"><option value="">Все проекты</option></select>
-    <button id="sync" class="icon" title="Проверить ответы Codex" aria-label="Проверить ответы Codex"><svg><use href="#refresh"/></svg></button>
   </div>
   <div id="feed"></div>
   <div class="row" id="pager"><button id="newer" class="small">Новее</button><button id="older" class="small">Ранее</button></div>
@@ -129,11 +128,22 @@
     <pre id="answer" dir="auto"></pre>
   </section>
   </div>
+</main>
   <footer>
+    <div id="syncLine"><span id="syncTime">Синхронизация…</span><span>каждые 3 с</span></div>
+    <div id="syncError" role="alert"></div>
     <div id="notice" role="status"></div>
     <div id="status" role="status"></div>
+    <button id="sync" title="Сверить очередь, ответы и счётчики"><svg><use href="#refresh"/></svg>Обновить</button>
     <button id="send" disabled><svg><use href="#plane"/></svg>Передать в Codex</button>
   </footer>
-</main>
+<dialog id="about" aria-labelledby="aboutTitle">
+  <strong id="aboutTitle">CoBr · CODEX-Bridge <span id="aboutVersion"></span></strong>
+  <p>EXPC · <a href="https://github.com/AlexHDman/EXPC-CoBr" target="_blank" rel="noopener noreferrer">GitHub</a></p>
+  <label for="iconMode">Значок на панели Edge</label>
+  <select id="iconMode"><option value="auto">Auto</option><option value="light">Light</option><option value="dark">Dark</option></select>
+  <p>Auto использует цветовую схему страниц. Если тема панели Edge отличается, выбери Light или Dark.</p>
+  <form method="dialog"><button>Закрыть</button></form>
+</dialog>
 </body>
 </html>

@@ -198,7 +198,7 @@ test('worker keeps one port, no retry, exact editor and protected BUSY draft acr
     remove:async k => stored.delete(k)
   };
   const src = require('node:fs').readFileSync(path.join(require('./extension-dir'), 'worker.js'), 'utf8');
-  require('node:vm').runInNewContext(src, { chrome:{runtime,storage:{session}} });
+  require('node:vm').runInNewContext(src, { chrome:{runtime,storage:{session}},crypto:{randomUUID} });
   const sender = {id:runtime.id,url:runtime.getURL('popup.html')};
   const post = msg => new Promise(resolve => onMessage(msg,sender,resolve));
   const q = { op:'send', chat:'chat', target:'target', revision:'rev', mode:'task', text:'task', draftId:'first' };
@@ -229,10 +229,13 @@ test('worker keeps one port, no retry, exact editor and protected BUSY draft acr
   assert.equal(connects,1);
   assert.equal(posted.length,2);
   stored.set(draft,{id:'queued'});
+  const oldSignal=stored.get('centerDirty');
   const queued = post({...q,queueProof:'proof',draftId:'queued'});
   const id = randomUUID();
   data({ok:true,status:'queued',queueId:id,exitCode:0});
   assert.equal((await queued).queueId,id);
+  assert.notEqual(stored.get('centerDirty'),oldSignal);
+  assert.match(stored.get('centerDirty'),/^[0-9a-f-]{36}$/);
   assert.ok(!stored.has(draft));
   assert.equal(posted[2].queueProof,'proof');
   assert.equal(connects,2);

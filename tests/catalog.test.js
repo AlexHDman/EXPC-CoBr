@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { directory, discover, catalogRequest, mapProject } = require('../agent/catalog');
+const { directory, discover, catalogRequest, mapProject, projectList } = require('../agent/catalog');
 const { resume } = require('../agent/codex');
 const { openStore, handle, profilesFrom } = require('../agent/bridge');
 const cwd = __dirname;
@@ -39,7 +39,9 @@ test('paged index deduplicates IDs, excludes child, invalid and temporary thread
       thread({ sessionId: randomUUID() }), thread({ cwd: path.join(cwd, 'missing-folder') })], nextCursor: 'page2' }
       : { data: [a, b], nextCursor: null };
   });
-  assert.equal(res.projects.length, 1);
+  assert.equal(res.projects.length, 2);
+  assert.equal(res.unavailable.length,7);
+  assert.ok(res.unavailable.every(entry=>!entry.key));
   assert.equal(res.options.length, 2);
   assert.equal(res.options[0].session, 'Пример 🛰');
   assert.equal(res.options[1].session, 'Без названия');
@@ -154,6 +156,8 @@ function mapped(t) {
   let changed = false;
   function rpc(method, args) {
     calls.push(method);
+    if (method==='thread/queue/list'||method==='thread/turns/list')return {data:[]};
+    if (method === 'project/list') return {data:[{id:'mapped',name:'Mapped',roots:[{path:other}]}]};
     if (method === 'thread/list') return fixture.rpc(method, args);
     assert.equal(args.threadId, item.id);
     if (method === 'thread/read') {
@@ -192,7 +196,7 @@ test('mapping pins one root across a stale index, bind, reopen, rename and reche
   assert.equal(fresh.current.cwd, other);
   assert.equal(fresh.current.key, target);
   assert.equal(fresh.state, 'bound');
-  assert.equal(calls.filter(m => m === 'thread/resume').length, 3);
+  assert.equal(calls.filter(m => m === 'thread/resume').length, 2);
   assert.ok(fresh.queueProof);
   assert.equal(db.prepare('SELECT count(*) n FROM receipts').get().n, 0);
   item.cwd = path.dirname(cwd);
@@ -201,7 +205,7 @@ test('mapping pins one root across a stale index, bind, reopen, rename and reche
   assert.equal(drift.options.length, 0);
 });
 
-test('map requires approved pair, never a browser override, unrelated root or existing chat redirect', async t => {
+test('map rejects browser overrides, unrelated roots and redirects from an existing bound folder', async t => {
   const { item, run, db, map, rpc, calls } = mapped(t);
   await assert.rejects(run('mapProject', { directory: other }), /INVALID/);
   await assert.rejects(mapProject(db, [], rpc, item.id, path.dirname(cwd), other), /WRONG_THREAD/);
@@ -294,4 +298,214 @@ test('manual destination survives chat switch and protects old bindings, stale p
   assert.equal(missing.queueProof,undefined);
   assert.deepEqual(db.prepare('SELECT * FROM binding_details').all(),old);
   assert.equal(db.prepare('SELECT count(*) n FROM receipts').get().n,0);
+});
+
+test('project pages include empty projects and renamed, multi-root sessions without changing queue keys',async t=>{
+  const a=thread(),b=thread({cwd:other}),c=thread({cwd:other,projectId:'second'});
+  const {db,q,rpc,run}=setup(t,[a,b,c]);
+  const base=await run('preview',{manual:'chat'});
+  const bound=await run('bind',{manual:'chat',target:base.options[0].key,revision:base.revision});
+  const project={id:'first',name:'Desktop title',roots:[{path:cwd},{path:other}]};
+  const more={id:'second',name:'Empty folder',roots:[]};
+  const load=()=>projectList((op,p)=>{
+    assert.equal(op,'project/list');
+    return p.cursor ? {data:[project,more]} : {data:[project],nextCursor:'2'};
+  });
+  const read=async()=>catalogRequest(db,[],{...q,op:'preview',manual:'chat'},rpc,await load());
+  const v=await read();
+  assert.equal(v.projects.length,2);
+  assert.equal(v.current.displayName,project.name);
+  assert.equal(v.options[0].group,v.options[1].group);
+  assert.notEqual(v.options[2].group,v.options[0].group);
+  assert.equal(v.options[2].cwd,other);
+  assert.equal(v.current.key,bound.current.key);
+  assert.equal(v.revision,bound.revision);
+  project.name='Updated';
+  const changed=await read();
+  assert.equal(changed.current.displayName,'Updated');
+  assert.equal(changed.revision,v.revision);
+  assert.ok(changed.queueProof);
+  await assert.rejects(projectList(()=>({data:[],nextCursor:'repeat'})),/CATALOG/);
+  await assert.rejects(projectList(()=>({data:[project,{...project,name:'changed'}]})),/CATALOG/);
+});
+
+test('shared roots remain unassigned and unavailable targets cannot acquire proofs',async t=>{
+  const a=thread({name:'One'}),b=thread({name:'Two',canAcceptDirectInput:false});
+  const c=thread({cwd:path.join(cwd,'does-not-exist')});
+  const {db,q,rpc}=setup(t,[a,b,c]);
+  const projects=['One','Two'].map(id=>({id,name:id,roots:[cwd]}));
+  const view=await catalogRequest(db,[],{...q,op:'preview'},rpc,projects);
+  assert.equal(view.options.length,1);
+  assert.equal(view.options[0].group,undefined);
+  assert.deepEqual(view.unavailable.map(p=>p.reason),['NO_INPUT','DIRECTORY']);
+  assert.ok(view.unavailable.every(p=>!p.key));
+  const target=require('../agent/bridge').digest(path.basename(cwd),cwd,b.id);
+  await assert.rejects(catalogRequest(db,[],{...q,op:'bind',revision:view.revision,target},rpc,projects),/STALE_TARGET/);
+  assert.equal(db.prepare('SELECT count(*) n FROM bindings').get().n,0);
+});
+
+test('a newly listed thread appears once and a removed directory never redirects a previous choice',async t=>{
+  const list=[], {db,q,rpc}=setup(t,list);
+  const a=thread(),b=thread({cwd:other});
+  const projects=[{id:'x',name:'Display',roots:[cwd,other]}];
+  const ask=(op='preview',extra={})=>catalogRequest(db,[],{...q,manual:'chat',op,...extra},rpc,projects);
+  const blank=await ask();
+  assert.equal(blank.projects.length,1);
+  assert.equal(blank.options.length,0);
+  list.push(a,a,b);
+  const v=await ask();
+  assert.equal(v.options.length,2);
+  const selected=await ask('bind',{target:v.options[0].key,revision:v.revision});
+  a.cwd=path.join(cwd,'obsolete');
+  const stale=await ask();
+  assert.equal(stale.state,'missing');
+  assert.equal(stale.current.threadId,a.id);
+  assert.equal(stale.queueProof,undefined);
+  assert.equal(stale.unavailable[0].reason,'DIRECTORY');
+  a.cwd=cwd;
+  const restored=await ask();
+  assert.equal(restored.current.key,selected.current.key);
+  assert.ok(restored.queueProof);
+});
+
+function migration(t){
+  const fs=require('node:fs');
+  const {digest}=require('../agent/bridge');
+  const dir=fs.mkdtempSync(path.join(__dirname,'.tmp','relocation-'));
+  const origin=path.join(dir,'Old folder');
+  const newPath=path.join(dir,'nested','Новое имя');
+  fs.mkdirSync(newPath,{recursive:true});
+  const item=thread({cwd:origin,status:{type:'notLoaded'}});
+  const id=item.id;
+  const old=digest(path.basename(origin),origin,id),next=digest(path.basename(newPath),newPath,id);
+  const db=openStore(':memory:');
+  t.after(()=>db.close());
+  const a=randomUUID(),b=randomUUID(),c=randomUUID();
+  for(const chat of [a,b]){
+    db.prepare('INSERT INTO bindings VALUES(?,?,?)').run(chat,old,'original');
+    db.prepare('INSERT INTO binding_details VALUES(?,?,?,?)').run(chat,origin,id,randomUUID());
+  }
+  db.prepare('INSERT INTO chat_choices VALUES(?,?,?,?,?)').run(c,old,origin,id,randomUUID());
+  db.prepare('INSERT INTO destinations VALUES(?,?,?,?,?)').run(old,origin,id,randomUUID(),randomUUID());
+  const projects=[{id:'one',name:'Arbitrary',roots:[{path:newPath}]}];
+  const turns=[];
+  let moves=0;
+  const rpc=(m,p)=>{
+    if(m==='project/list')return {data:projects};
+    if(m==='thread/list')return {data:[item]};
+    assert.equal(p.threadId,id);
+    if(m==='thread/read')return {thread:{...item}};
+    if(m==='thread/queue/list')return {data:[]};
+    if(m==='thread/turns/list')return {data:turns};
+    assert.equal(m,'thread/resume');
+    moves++;
+    item.cwd=p.cwd;
+    item.status={type:'idle'};
+    return {cwd:p.cwd,thread:{...item},sandbox:{type:'readOnly',networkAccess:false},approvalPolicy:'on-request'};
+  };
+  const migrate=(options)=>mapProject(db,[],rpc,id,origin,newPath,options);
+  const call=(chat)=>catalogRequest(db,[],{op:'preview',manual:'chat',chat,title:''},rpc);
+  return {a,b,c,id,db,item,rpc,old,next,origin,newPath,projects,migrate,call,turns,moves:()=>moves};
+}
+
+test('move and rename across directories, all chat and global choices, two recoveries, duplicate barrier, return to source',async t=>{
+  const {sync,request}=require('../agent/center');
+  const {digest}=require('../agent/bridge');
+  const f=migration(t);
+  const {db,id,origin,newPath,old,next,rpc,a,b,c}=f;
+  const submit=async(chat,cwd,key,text)=>{
+    const profiles=[{key,cwd,threadId:id,name:path.basename(cwd)}];
+    const q={chat,manual:'chat',title:'',op:'preview'};
+    const view=await handle(db,profiles,q);
+    const msg={...q,op:'send',text,mode:'task',target:key,revision:view.revision,
+      queueProof:require('../agent/bridge').queueProof(db,chat,key,view.revision,Date.now(),'chat')};
+    const queueId=randomUUID();
+    await handle(db,profiles,msg,async(profile,body,reserve)=>{
+      assert.equal(profile.threadId,id);assert.equal(profile.cwd,cwd);assert.equal(body,text);
+      reserve();
+      return {status:'queued',exitCode:0,queueId};
+    });
+    f.turns.unshift({id:randomUUID(),status:'completed',itemsView:'full',completedAt:Math.ceil(Date.now()/1000),items:[
+      {type:'userMessage',id:randomUUID(),startedAtMs:Date.now(),content:[{type:'text',text}]},
+      {type:'agentMessage',phase:'final_answer',id:randomUUID(),text:'Answer '+text,completedAtMs:Date.now()+1}
+    ]});
+  };
+  const server=(_,fn)=>fn({rpc});
+  const fs=require('node:fs');
+  // Only this disposable fixture directory is moved.
+  fs.mkdirSync(origin);
+  await submit(a,origin,old,'before');
+  await sync(db,server);
+  await submit(c,origin,old,'delayed');
+  fs.renameSync(origin,path.join(path.dirname(origin),'retired'));
+  const receipts=()=>db.prepare('SELECT * FROM receipts ORDER BY hash').all();
+  const before=receipts();
+  const packet=db.prepare('SELECT packetId FROM packet_routes WHERE delivery=1').get();
+  assert.ok((await f.call(a)).state==='missing');
+  await f.migrate({checkOnly:true});
+  assert.equal(f.moves(),0);
+  assert.ok((await f.migrate()).changed);
+  assert.ok((await f.migrate()).already);
+  assert.equal(f.moves(),1);
+  assert.deepEqual(receipts(),before);
+  assert.equal((await request(db,{op:'boxReturn',id:1})).packetId,packet.packetId);
+  assert.equal(db.prepare('SELECT target FROM destinations').get().target,next);
+  for(const chat of [a,b,c]){
+    const v=await f.call(chat);
+    assert.ok(v.queueProof && v.current.key===next && v.current.cwd===newPath && v.current.threadId===id);
+  }
+  await assert.rejects(submit(a,newPath,next,'before'),/DUPLICATE/);
+  await submit(b,newPath,next,'after');
+  assert.equal((await sync(db,server)).errors,0);
+  for(const [i,chat] of [a,c,b].entries()){
+    const r=await request(db,{op:'boxReturn',id:i+1});
+    assert.equal(r.chat,chat);assert.equal(r.thread,id);
+  }
+  assert.equal(db.prepare('SELECT count(*) n FROM center_answers').get().n,3);
+  assert.equal(db.prepare('SELECT target FROM deliveries WHERE hash=?').get(digest(id,'after')).target,next);
+});
+
+test('rollback on final route write, recover even when server persisted the new cwd',async t=>{
+  const f=migration(t);
+  const snapshot=()=>['project_routes','binding_details','bindings','chat_choices','destinations'].map(table=>
+    f.db.prepare('SELECT * FROM '+table).all());
+  const before=snapshot();
+  f.db.exec("CREATE TRIGGER abort_move BEFORE INSERT ON project_routes BEGIN SELECT RAISE(ABORT,'TEST_ABORT'); END");
+  await assert.rejects(f.migrate(),/TEST_ABORT/);
+  assert.deepEqual(snapshot(),before);
+  assert.equal(f.item.cwd,f.newPath);
+  f.db.exec('DROP TRIGGER abort_move');
+  assert.ok((await f.migrate()).changed);
+});
+
+test('ambiguous owner, mismatched project, foreign key, changed binding and active thread cannot migrate',async t=>{
+  const f=migration(t);
+  f.projects.push({...f.projects[0],id:'two'});
+  await assert.rejects(f.migrate(),/AMBIGUOUS_DIRECTORY/);
+  f.projects.pop();
+  f.item.projectId='alien';
+  await assert.rejects(f.migrate(),/PROJECT_MISMATCH/);
+  f.item.projectId=null;
+  f.item.status.type='active';
+  await assert.rejects(f.migrate(),/BUSY/);
+  f.item.status.type='idle';
+  f.db.prepare('UPDATE bindings SET target=? WHERE chat=?').run('wrong',f.a);
+  await assert.rejects(f.migrate(),/CONFLICT/);
+  f.db.prepare('UPDATE bindings SET target=? WHERE chat=?').run(f.old,f.a);
+  assert.equal(f.moves(),0);
+  await assert.rejects(f.migrate({activate:()=>{
+    f.item.cwd=f.newPath;
+    f.db.prepare('UPDATE binding_details SET stamp=? WHERE chat=?').run(randomUUID(),f.a);
+  }}),/CONFLICT/);
+  assert.equal(f.db.prepare('SELECT count(*) n FROM project_routes').get().n,0);
+});
+
+test('notLoaded cannot redirect a pending queue item or an in-progress Desktop turn',async t=>{
+  const f=migration(t);
+  for (const method of ['thread/queue/list','thread/turns/list']) {
+    const rpc=(op,args)=>op===method?{data:[{status:'inProgress'}]}:f.rpc(op,args);
+    await assert.rejects(mapProject(f.db,[],rpc,f.id,f.origin,f.newPath),/BUSY/);
+  }
+  assert.equal(f.moves(),0);
+  assert.equal(f.db.prepare('SELECT count(*) n FROM project_routes').get().n,0);
 });

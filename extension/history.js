@@ -10,7 +10,8 @@ const historyStore = (() => {
   };
   const route = async item=>{
     const result=await native('boxReturn',{id:item.id});
-    if (result.chat!==item.chat || result.answerId!==item.answerId) throw Error('STALE_TARGET');
+    if (result.chat!==item.chat || result.answerId!==item.answerId ||
+        ['packetId','thread','turnId','queueId','inputId'].some(k=>item[k]!=null && result[k]!==item[k])) throw Error('STALE_TARGET');
     return result;
   };
   async function read(box,id) {
@@ -18,7 +19,7 @@ const historyStore = (() => {
     for (;;) {
       const page=await native('boxItem',{id,box,offset});
       if (page.text==null) return {text:null};
-      if (offset && (page.total!==total || page.answerId!==answerId)) throw Error('CHANGED');
+      if (offset && (page.total!==total || page.answerId!==answerId || page.itemId!==itemId)) throw Error('CHANGED');
       ({total,answerId,itemId}=page);
       text+=page.text;
       const count=Array.from(page.text).length;
@@ -30,7 +31,7 @@ const historyStore = (() => {
   async function navigate(item,selected) {
     await route(item);
     const tab=await goToChat(item.chat);
-    const intent={id:item.id,chat:item.chat,answerId:item.answerId,selected,at:Date.now()};
+    const intent={id:item.id,packetId:item.packetId,thread:item.thread,turnId:item.turnId,queueId:item.queueId,inputId:item.inputId,chat:item.chat,answerId:item.answerId,selected,at:Date.now()};
     await chrome.storage.session.set({['return:'+tab.id]:intent});
     if (tab.windowId!==windowId) await chrome.windows.update(tab.windowId,{focused:true});
     if (!tab.active) await chrome.tabs.update(tab.id,{active:true});
@@ -57,5 +58,26 @@ const historyStore = (() => {
     if (result?.result!=='INSERTED') throw Error(result?.result||'INJECT');
     await chrome.storage.session.remove('return:'+tab.id);
   }
-  return {native,read,navigate,locate,insert};
+  // Web Locks are shared by the extension's panels and service worker.
+  // Skip a timer tick if a check is pending. Explicit refresh and send
+  // notifications wait for a fresh read instead of starting a second host.
+  const client=crypto.randomUUID();
+  async function sync(reason,progress) {
+    const automatic=reason==='timer'||reason==='alarm';
+    const started=Date.now();
+    return navigator.locks.request('cobr-history-sync',{ifAvailable:automatic},async lock=>{
+      if(!lock)return;
+      const {centerUpdate:last}=await chrome.storage.session.get('centerUpdate');
+      if (last && (last.started>=started || (automatic && last.client!==client && started-last.started<2400))) return;
+      let result;
+      progress?.(true);
+      try { result=await native('boxSync'); }
+      finally { progress?.(false); }
+      const event={client,started,at:Date.now(),checked:result.checked||0,errors:result.errors||0,
+        reason:result.reason,counts:result.counts};
+      await chrome.storage.session.set({centerUpdate:event});
+      return event;
+    });
+  }
+  return {native,read,navigate,locate,insert,sync,client};
 })();

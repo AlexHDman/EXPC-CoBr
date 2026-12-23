@@ -5,7 +5,9 @@ const center = (() => {
     failed:'Ошибка',decision:'Требуется решение',unknown:'Не подтверждён'};
   const feedback = {
     HAS_DRAFT:'В поле ChatGPT уже есть текст. Сохрани его перед вставкой.',
-    NO_COMPOSER:'Поле ввода недоступно. Дождись загрузки чата.',
+    NO_COMPOSER:'Поле ввода не найдено. Открой текстовый чат или скопируй выбранное кнопкой ⧉.',
+    AMBIGUOUS_COMPOSER:'Найдено несколько полей. Вставка отменена. Можно скопировать выбранное.',
+    COPY_FAILED:'Edge не разрешил копирование. Выдели нужный текст и нажми Ctrl+C.',
     CHECK_INSERT:'Проверь вставленный текст в ChatGPT. Повторной вставки не было.',
     HOST:'Нет связи с локальным агентом. Проверь Native Messaging.',
     STALE_TARGET:'Проверь привязку исходного чата и доступ к нему.',
@@ -13,6 +15,7 @@ const center = (() => {
     TAB_ACCESS:'Открой CoBr на нужной вкладке или разреши доступ к chatgpt.com.'
   };
   const api = historyStore.native;
+  let countsRequest=0, pendingIntent, viewHash='';
   let box='compose', offset=0, filter='', generation=0, selected, opening=false;
   const date = new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
   function count(id,n) {
@@ -22,6 +25,7 @@ const center = (() => {
   }
   function counters(data) {
     if (!data) return;
+    countsRequest++;
     count('outCount',data.out);
     count('inCount',data.in);
   }
@@ -64,21 +68,33 @@ const center = (() => {
         }
       } finally {opening=false;}
     },'');
+    function selectedText(){
+      const slices=ranges.filter((_,i)=>picked.has(i));
+      return slices.length===ranges.length?body:selectedMarkdown(body,slices);
+    }
+    const copy=button('',async()=>{
+      if(!picked.size)return;
+      try {await navigator.clipboard.writeText(selectedText());}
+      catch {throw Error('COPY_FAILED');}
+      note('Выбранный текст скопирован.');
+    },'icon copyReport');
+    copy.title='Копировать выбранное';
+    copy.setAttribute('aria-label',copy.title);
+    copy.append($('copyId').querySelector('svg').cloneNode(true));
     const paste=button('Вставить выбранное',async()=>{
       if (opening) return;
       opening=true;
       paste.disabled=true;
       try {
-        const slices=ranges.filter((_,i)=>picked.has(i));
-        const text=slices.length===ranges.length?body:selectedMarkdown(body,slices);
-        await historyStore.insert(item,text);
+        await historyStore.insert(item,selectedText());
         note('Текст вставлен. Проверь и отредактируй его в ChatGPT. Отправка остаётся за тобой.');
       } finally {opening=false;update();}
     },'primary');
     const checks=[];
     function update() {
       const here=initial?.chat===item.chat;
-      paste.disabled=!here || !picked.size;
+      copy.disabled=!picked.size;
+      paste.disabled=opening || !here || !picked.size;
       paste.title=here?'Вставить в пустое поле без отправки':'Сначала открой соответствующий чат';
       link.textContent=here?'Чат открыт':'Открыть чат';
       link.disabled=here;
@@ -101,7 +117,7 @@ const center = (() => {
       report.append(label);
     }
     update();
-    buttons.append(link,paste);
+    buttons.append(link,paste,copy);
     holder.append(toolbar,report,buttons);
     return {update,link};
   }
@@ -116,7 +132,7 @@ const center = (() => {
       selected.head.setAttribute('aria-expanded','false');
       selected.holder.replaceChildren();
     }
-    const current={row,head,holder,item};
+    const current={row,head,holder,item,box};
     selected=current;
     head.setAttribute('aria-expanded','true');
     note('Загружаю…');
@@ -125,17 +141,21 @@ const center = (() => {
     if (current!==selected || box!==tab) return;
     const details=node('details','entryMeta');
     details.append(node('summary','', 'Задание № '+item.id+' · Идентификаторы'));
-    for (const [name,value] of [['Папка',item.cwd],['ChatGPT',item.chat],['Thread',item.thread],['Queue',item.queueId],
+    for (const [name,value] of [['Пакет',item.packetId||item.id],['Папка',item.cwd],['ChatGPT',item.chat],['Thread',item.thread],['Queue',item.queueId],
       ['Turn',item.turnId],['Ввод',item.inputId],['Ответ',result.itemId]]) details.append(node('div','',name+' · '+(value||'—')));
     holder.append(details);
     if (tab==='in') {
-      if (result.answerId!==item.answerId || !result.text) throw Error('STALE_TARGET');
+      if (result.answerId!==item.answerId || (item.itemId && result.itemId!==item.itemId) || !result.text) throw Error('STALE_TARGET');
       current.actions=controls(item,result.text,holder,restore);
     } else {
       holder.append(node('pre','report',result.text??'Текст этой ранней отправки не сохранён.'));
     }
     row.classList.remove('unread');
     counters(await api('boxRead',{id:item.id,box:tab}));
+    if (item.unread) {
+      item.unread=false;
+      chrome.storage.session.set({centerDirty:crypto.randomUUID()}).catch(()=>{});
+    }
     if (current!==selected) return;
     note('');
     row.scrollIntoView({block:'nearest'});
@@ -167,15 +187,23 @@ const center = (() => {
     if (restore && restore.id===item.id && restore.answerId===item.answerId && restore.chat===item.chat)
       expand(item,row,head,holder,restore.selected).catch(failBox);
   }
-  async function load(intent) {
+  async function load(intent,quiet=false) {
+    if (!quiet) pendingIntent=intent;
     const sequence=++generation;
-    selected=null;
-    $('feed').replaceChildren();
-    $('pager').hidden=true;
-    note('Загружаю историю…');
+    if (!quiet) {
+      selected=null;
+      $('feed').replaceChildren();
+      $('pager').hidden=true;
+      note('Загружаю историю…');
+    }
     const page=await api('boxList',{box,offset,cwd:filter});
     if (sequence!==generation || invalidated) return;
+    intent=pendingIntent;
+    pendingIntent=null;
     counters(page.counts);
+    const hash=JSON.stringify([box,offset,filter,page.projects,page.rows,page.more]);
+    if (quiet && !intent && hash===viewHash && ($('feed').childElementCount || !page.rows.length)) return;
+    viewHash=hash;
     const options=new Map(page.projects.map(p=>[p.cwd,p.project||p.cwd.split('\\').at(-1)]));
     $('projectFilter').replaceChildren(new Option('Все проекты',''));
     for (const [cwd,name] of options) {
@@ -186,12 +214,37 @@ const center = (() => {
     $('pager').hidden=!page.more && offset===0;
     $('newer').disabled=!offset;
     $('older').disabled=!page.more;
-    note(page.rows.length?'':box==='in'?'Здесь появятся подтверждённые ответы Codex.':'Здесь появится история передачи заданий.');
-    for (const item of page.rows) entry(item,intent);
+    if (!quiet || !page.rows.length || !$('feed').childElementCount)
+      note(page.rows.length?'':box==='in'?'Здесь появятся подтверждённые ответы Codex.':'Здесь появится история передачи заданий.');
+    const keep=selected, top=$('feed').scrollTop;
+    const anchor=keep?.row.getBoundingClientRect().top;
+    const report=keep?.holder.querySelector('.report');
+    const inner=report?.scrollTop;
+    $('feed').replaceChildren();
+    selected=null;
+    for (const item of page.rows) {
+      if(quiet && keep?.box===box && keep.item.id===item.id && keep.item.chat===item.chat &&
+          keep.item.thread===item.thread && (box==='out' || keep.item.answerId===item.answerId)){
+        const badge=keep.head.querySelector('.state');
+        badge.textContent=titles[item.state]||titles.unknown;
+        badge.dataset.state=item.state;
+        keep.row.classList.toggle('unread',item.unread);
+        $('feed').append(keep.row);
+        selected=keep;
+      } else entry(item,intent);
+    }
+    if(quiet) {
+      $('feed').scrollTop=top;
+      if(keep && selected===keep) {
+        $('feed').scrollTop+=keep.row.getBoundingClientRect().top-anchor;
+        if(report) report.scrollTop=inner;
+      }
+    }
   }
   function switchBox(next,intent) {
     if (invalidated) return;
     generation++;
+    pendingIntent=null;
     selected=null;
     box=next;
     offset=intent?.offset||0;
@@ -200,11 +253,74 @@ const center = (() => {
     $('compose').hidden=next!=='compose';
     $('mailbox').hidden=next==='compose';
     if (next!=='compose') return load(intent);
+    return update();
   }
-  async function update() {
-    const value=await api('boxCounts');
-    counters(value);
+  let reading,requested=false,checking,urgent=false,lastGood=0;
+  async function readNow() {
     draft();
+    if (box!=='compose') return load(null,true);
+    const ticket=++countsRequest;
+    const id=$('status').dataset.queueId;
+    const value=await api('boxCounts',id && initial?.chat ? {chat:initial.chat,queueId:id}:{});
+    if (ticket!==countsRequest || invalidated) return;
+    counters(value);
+    if(id && id===$('status').dataset.queueId && value.delivery && titles[value.delivery]) {
+      // Keep the confirmed Queue receipt until a more specific state is available.
+      if (value.delivery==='queued') return;
+      $('status').textContent=titles[value.delivery]+' · '+id;
+      $('status').className=value.delivery==='failed'?'error':'';
+    }
+  }
+  function update(){
+    if(reading){requested=true;return reading;}
+    reading=(async()=>{
+      do { requested=false;await readNow(); } while(requested && !invalidated);
+    })().finally(()=>{reading=null;});
+    return reading;
+  }
+  const time=ms=>new Date(ms).toLocaleTimeString('ru-RU',{hour12:false});
+  function syncIssue(code){
+    const known={...feedback,...messages,INCOMPLETE:'История Codex получена не полностью.',
+      HISTORY:'Не удалось проверить одну из сессий.',HOST_ERROR:'Ошибка локального агента.',
+      INVALID:'Агент не принял запрос. Проверь версии агента и расширения.',
+      HISTORY_MIGRATION:'Агент не смог обновить структуру истории.'};
+    const id=Object.hasOwn(known,code)?code:'HOST';
+    $('syncError').textContent=known[id]+' ['+id+']';
+    if(!lastGood)$('syncTime').textContent='Синхронизации ещё не было';
+  }
+  async function displaySync(event,manual=false){
+    await update();
+    if(event?.errors){syncIssue(event.reason||'HISTORY');return;}
+    if(!event?.at || invalidated)return;
+    lastGood=Math.max(lastGood,event.at);
+    $('syncTime').textContent='Обновлено · '+time(lastGood);
+    $('syncError').textContent='';
+    if(manual && box!=='compose')note('Обновлено · '+time(lastGood)+' · проверено сессий '+event.checked);
+  }
+  function synchronize(reason){
+    if (document.hidden || invalidated) return;
+    if (checking) {
+      if(reason==='sent'||reason==='manual')urgent=reason;
+      return checking;
+    }
+    checking=(async()=>{
+      do{
+        urgent=false;
+        try{
+          if(reason==='manual'||reason==='sent')await update();
+          const event=await historyStore.sync(reason,busy=>{
+            if(busy) $('sync').setAttribute('aria-busy','true');
+            else $('sync').removeAttribute('aria-busy');
+          });
+          if(event)await displaySync(event,reason==='manual');
+        }catch(err){
+          await update().catch(()=>{});
+          syncIssue(err.message);
+        }
+        reason=urgent;
+      }while(reason && !invalidated && !document.hidden);
+    })().finally(()=>{checking=null;});
+    return checking;
   }
   function init() {
     for (const key of ['compose','out','in']) action($(key+'Tab'),()=>switchBox(key));
@@ -215,23 +331,27 @@ const center = (() => {
     action($('older'),()=>{offset+=40;return load();});
     action($('sync'),async()=>{
       $('sync').disabled=true;
-      note('Проверяю ответы Codex…');
-      try {
-        const result=await api('boxSync');
-        if (box!=='compose') await load();
-        if (result.errors) note('Для части сессий статус не подтверждён. Попробуй обновить позже.',true);
-      } finally { $('sync').disabled=false; }
+      try{
+        await synchronize('manual');
+        if(box==='compose' && !invalidated && !locked && initial?.chat) {
+          if (!$('settings').hidden) await refreshCatalog();
+          else await refreshSource();
+        }
+      }finally{
+        $('sync').disabled=false;
+      }
     });
     chrome.storage.onChanged.addListener((changes,area)=>{
-      if (area!=='session' || !changes.centerUpdate) return;
-      const data=changes.centerUpdate.newValue;
-      if (!data) return;
-      const changed=Number($('inCount').title)!==data.counts.in || Number($('outCount').title)!==data.counts.out;
-      counters(data.counts);
-      if (box!=='compose' && !selected) load().catch(failBox);
-      else if (selected && changed) note('Новые события. Обнови список кнопкой ↻.');
+      if (area!=='session'||invalidated) return;
+      const event=changes.centerUpdate?.newValue;
+      if(event && event.client!==historyStore.client)displaySync(event).catch(e=>syncIssue(e.message));
+      if(changes.centerPosted)synchronize('sent');
+      else if(changes.centerDirty)update().catch(e=>syncIssue(e.message));
     });
-    update().catch(()=>{});
+    update().catch(e=>syncIssue(e.message));
+    synchronize('open');
+    const timer=setInterval(()=>synchronize('timer'),3000);
+    window.addEventListener('pagehide',()=>clearInterval(timer),{once:true});
   }
   async function restore() {
     selected?.actions?.update();

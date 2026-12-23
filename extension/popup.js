@@ -45,6 +45,7 @@ const messages = {
 };
 let initial, preview, cached, locked = false;
 function status(text, error = false) {
+  delete $('status').dataset.queueId;
   $('status').className = error ? 'error' : '';
   $('status').textContent = text;
 }
@@ -128,7 +129,7 @@ function sameChat(next) {
   return ['tabId', 'chat', 'path'].every(k => next[k] === initial[k]);
 }
 async function call(op, more = {}) {
-  const msg = { op, manual:true, chat:initial.chat, title:'', ...more };
+  const msg = { op, manual:'chat', chat:initial.chat, title:'', ...more };
   const response = op === 'send' ? await chrome.runtime.sendMessage(msg)
     : await chrome.runtime.sendNativeMessage('expc.codexbridge', msg);
   if (!response?.ok) {
@@ -147,6 +148,7 @@ function queueStatus(info, previous = false) {
   if (info?.queueId && ['queued','delivered'].includes(info.status)) {
     status((previous ? 'Последний пакет · ' : '') +
       (info.status === 'delivered' ? 'Доставлено · ' : 'Поставлено в очередь · ') + info.queueId);
+    $('status').dataset.queueId=info.queueId;
   } else if (info?.status === 'failed') {
     status('Ошибка codex queue · код ' + (info.exitCode ?? 'неизвестен'), true);
   } else if (['pending','unknown'].includes(info?.status)) {
@@ -155,7 +157,13 @@ function queueStatus(info, previous = false) {
 }
 const timeFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short' });
 const time = p => p.updatedAt ? timeFormat.format(new Date(p.updatedAt * 1000)) : 'Нет данных';
-const selected = () => preview.options.find(p => p.key === $('thread').value && p.cwd === $('project').value);
+const groupOf = p => p.group || p.cwd;
+const selected = () => preview.options.find(p => p.key === $('thread').value && groupOf(p) === $('project').value);
+const unavailableReasons = {
+  DIRECTORY:'каталог недоступен', ROUTE_CHANGED:'путь изменился', CONFIG_CHANGED:'профиль изменился',
+  NO_INPUT:'ввод недоступен', FORK:'ответвление', EPHEMERAL:'временная сессия',
+  CHILD:'дочерняя сессия', ATTACHED:'зависимая сессия', NOT_ROOT:'не корневая сессия', SOURCE:'нет прямого ввода'
+};
 
 function panel(button, block, open) {
   $(button).setAttribute('aria-expanded', String(open));
@@ -164,6 +172,13 @@ function panel(button, block, open) {
 
 function selectSession() {
   const p = selected();
+  const group=$('project').value;
+  const project=preview.projects.find(x=>groupOf(x)===group);
+  const cwd=p?.cwd || project?.cwd || '';
+  $('path').textContent=cwd;
+  $('folderRow').hidden=!cwd;
+  $('project').title=cwd;
+  const blocked=(preview.unavailable || []).filter(o=>groupOf(o)===group);
   const bound = preview.state === 'bound';
   const editing = !$('settings').hidden;
   const unchanged = bound && p?.key === preview.current.key;
@@ -175,29 +190,35 @@ function selectSession() {
   $('thread').title = p?.session || '';
   panel('details', 'idRow', false);
   $('bind').textContent = 'Выбрать сессию';
-  const issue = preview.state === 'busy' && p?.key === preview.current?.key ? messages.BUSY :
-    preview.state === 'missing' ? 'Прежняя сессия недоступна. Выбери другую или сними привязку.' :
-    $('project').value && $('thread').disabled ? 'Сессий нет. Создай сессию в Codex и обнови список.' : '';
+  const issue = preview.ambiguous && !p ? 'У чата несколько прежних назначений. Выбери нужную сессию.' : preview.state === 'busy' && p?.key === preview.current?.key ? messages.BUSY :
+    preview.state === 'missing' ? 'Прежняя сессия недоступна. Если каталог перенесён, проверь путь через node tools/map-project.js --list у локального агента.' :
+    group && blocked.length && !preview.options.some(o=>groupOf(o)===group) ?
+      'Нет доступных сессий · '+[...new Set(blocked.map(o=>unavailableReasons[o.reason] || 'нет доступа'))].join(', ') :
+    project?.shared && $('thread').disabled ? 'Сессии без однозначного проекта ищи по пометке «общий каталог».' :
+    group && $('thread').disabled ? 'Нет доступных сессий. Проверь проект в Codex Desktop.' : '';
   $('hint').className = issue ? 'error' : '';
   $('hint').textContent = issue;
   $('confirm').hidden = true;
 }
 
 function selectProject(key) {
-  const cwd = $('project').value;
-  $('path').textContent = cwd;
-  $('folderRow').hidden = !cwd;
-  $('project').title = cwd;
-  const list = preview.options.filter(p => p.cwd === cwd);
+  const group = $('project').value;
+  const list = preview.options.filter(p => groupOf(p) === group);
+  const blocked = (preview.unavailable || []).filter(p => groupOf(p) === group);
   const thread = $('thread');
   thread.replaceChildren();
-  thread.disabled = !list.length;
-  if (!list.some(p => p.key === key) || list.length !== 1) thread.add(new Option(!cwd ? 'Сначала выбери проект' :
+  thread.disabled = !list.length && !blocked.length;
+  if (!list.some(p => p.key === key) || list.length !== 1) thread.add(new Option(!group ? 'Сначала выбери проект' :
     list.length ? 'Выбери сессию' : 'Нет доступных сессий', ''));
   for (const p of list) {
     const shared = list.some(o => o !== p && o.session === p.session);
     const label = shared ? p.session + ' · ' + time(p) + ' · ' + p.threadId.slice(-8) : p.session;
     thread.add(new Option(label, p.key));
+  }
+  for (const p of blocked) {
+    const option = new Option(p.session+' · '+p.threadId.slice(-8)+' · '+(unavailableReasons[p.reason] || 'недоступна'),'');
+    option.disabled=true;
+    thread.add(option);
   }
   if (key && list.some(p => p.key === key)) thread.value = key;
   selectSession();
@@ -210,10 +231,39 @@ function resetSelection(cwd, key) {
   select.replaceChildren(new Option('Выбери проект', ''));
   for (const p of projects) {
     const common = projects.some(o => o !== p && o.name.toLowerCase() === p.name.toLowerCase());
-    select.add(new Option(p.demo ? p.name + ' · тестовая привязка' : common ? p.name + ' · ' + p.cwd : p.name, p.cwd));
+    select.add(new Option(p.demo ? p.name + ' · тестовая привязка' : common ? p.name + ' · ' + p.cwd : p.name, groupOf(p)));
   }
-  select.value = projects.some(p => p.cwd === cwd) ? cwd : '';
+  const options = [...preview.options,...(preview.unavailable || [])];
+  const target = key && options.find(p=>p.key===key);
+  const groups = new Set(options.filter(p=>p.cwd===cwd).map(groupOf));
+  const matches = projects.filter(p=>p.cwd===cwd);
+  const saved = projects.find(p=>groupOf(p)===cwd);
+  select.value = target ? groupOf(target) : saved ? groupOf(saved) :
+    groups.size===1 ? [...groups][0] : matches.length===1 ? groupOf(matches[0]) : '';
   selectProject(key);
+}
+
+// Refresh only the open picker. A late reply must never restore a stale
+// choice, mutate the editable packet or change the confirmed destination.
+let loadingCatalog;
+function refreshCatalog() {
+  if (loadingCatalog) return loadingCatalog;
+  if (locked || invalidated || document.hidden || !preview || $('settings').hidden || $('route').hidden) return;
+  const old=preview;
+  loadingCatalog=(async()=>{
+    const result=await call('preview');
+    if (old!==preview || locked || invalidated || document.hidden || $('settings').hidden) return;
+    if (old.revision!==result.revision || old.current?.key!==result.current?.key) throw Error('STALE_TARGET');
+    const signature=v=>JSON.stringify([v.projects,v.options,v.unavailable,v.state]);
+    if (signature(old)===signature(result)) return;
+    const group=$('project').value, key=selected()?.key;
+    preview=result;
+    renderDestination(result);
+    resetSelection(group,key);
+  })().catch(err=>{
+    if (old===preview && !locked && !invalidated) status(messages[err.message] || messages.CATALOG,true);
+  }).finally(()=>{loadingCatalog=null;});
+  return loadingCatalog;
 }
 
 function edit(open) {
@@ -223,6 +273,14 @@ function edit(open) {
   if (!open) resetSelection(preview.current.cwd, preview.current.key);
   else selectSession();
   showAnswer(open ? '' : cached);
+}
+
+function renderDestination(data) {
+  const current=data.current;
+  $('boundName').textContent = current ? [...new Set([current.displayName || current.name,current.session,current.threadId?.slice(-8)].filter(Boolean))].join(' · ') : '';
+  $('boundName').title = current ? [current.cwd,current.session,current.threadId].join('\n') : '';
+  $('summary').hidden = data.state!=='bound';
+  $('unlink').hidden = !current;
 }
 
 async function render(data, keepOpen = false, previous) {
@@ -237,17 +295,13 @@ async function render(data, keepOpen = false, previous) {
   }
   preview = data;
   const bound = data.state === 'bound';
-  const current=data.current;
-  $('boundName').textContent = current ? [...new Set([current.name,current.session,current.threadId?.slice(-8)].filter(Boolean))].join(' · ') : '';
-  $('boundName').title = current ? [current.cwd,current.session,current.threadId].join('\n') : '';
-  $('summary').hidden = !bound;
-  $('unlink').hidden = !data.current;
+  renderDestination(data);
   $('route').hidden = $('send').hidden = false;
   $('task').inert=true;
   $('task').hidden = !initial.messages.length;
   const match = data.current;
-  const key = data.added ? null : previous?.key || match?.key;
-  resetSelection(data.added || previous?.cwd || match?.cwd, key);
+  const key = data.added ? null : previous ? previous.key : match?.key;
+  resetSelection(data.added || (previous ? previous.cwd : match?.cwd), key);
   cached = '';
   if (bound && !data.queueProof) {
     const storageKey = initial.chat + '/' + data.current.key;
@@ -276,11 +330,8 @@ async function act(op) {
     if (!sameChat(chatRoute(await activeTab()))) throw Error('CHANGED');
     if (op === 'send') {
       if (preview.state !== 'bound' || !$('settings').hidden || target !== preview.current.key) throw Error('STALE_TARGET');
-      // Verify the selected identities, never compare the message bodies.
-      const now = await snapshot(initial.limit ? Math.max(12,initial.limit) : 0).catch(e=>{
-        if (['TAB_ACCESS','CHANGED','CHAT'].includes(e.message)) throw e;
-        throw Error('SOURCE_MISSING');
-      });
+      // Validate only this chat's selection. The frozen preview supplies the bytes.
+      const now = await snapshot(initial.limit ? 120 : 0);
       if (!sameChat(now)) throw Error('CHANGED');
       if (!composer.sourcesAvailable(now)) throw Error('SOURCE_MISSING');
       const fresh = await call('preview');
@@ -315,20 +366,22 @@ async function act(op) {
         result.current.cwd!==p.cwd)) throw Error('STALE_TARGET');
     if (refresh && preview.current?.key !== result.current?.key) throw Error('STALE_TARGET');
     locked = false;
-    await render(result, refresh, op === 'preview' ? p : null);
+    await render(result, refresh, op === 'preview' ? p || {cwd:$('project').value} : null);
     $('directory').value = '';
+    const desktop=result.projects.filter(row=>row.group?.startsWith('project/')).length;
     status(op === 'unbind' ? 'Выбор сессии снят.' : op === 'preview'
-      ? 'Проектов · ' + result.projects.length + '   Сессий · ' + result.options.filter(o => !o.demo).length : '');
+      ? 'Проектов ' + desktop + ' · Отдельных папок ' + (result.projects.length-desktop) +
+        ' · Сессий ' + result.options.filter(o => !o.demo).length : '');
   } catch (error) {
     if (op==='send') center.update().catch(()=>{});
-    if (op === 'send' && ['BUSY','DUPLICATE','INVALID_TASK','AUTH','NETWORK','API','SOURCE_MISSING','STEER_REJECTED',
-        'DESKTOP_CLI','QUEUE_LENGTH','QUEUE_EXIT','QUEUE_UNKNOWN'].includes(error.message)) {
+    if (op === 'send' && !invalidated) {
       for (const el of controls) el.disabled = false;
       locked = false;
       if (error.message === 'BUSY') await composer.remember('BUSY');
       composer.update();
       const code = Number.isInteger(error.exitCode) ? ' · код ' + error.exitCode : '';
-      status((messages[error.reason] || messages[error.message]) + ' [' + error.message + code + ']', true);
+      const reason=Object.hasOwn(messages,error.message)?error.message:'HOST';
+      status((messages[error.reason] || messages[reason]) + ' [' + reason + code + ']', true);
       return;
     }
     if (op === 'addProject' && ['INVALID_DIRECTORY','DEMO'].includes(error.message)) {
@@ -337,11 +390,31 @@ async function act(op) {
       status(messages[error.message], true);
       return;
     }
+    for (const el of controls) el.disabled=false;
+    locked=false;
     fail(error);
-    for (const el of controls) el.disabled = true;
   }
 }
 
+async function refreshSource(){
+  // Refresh an empty selection without discarding a pinned draft, changes
+  // to the target picker, or the user's scroll position.
+  if (!preview || $('task').hidden) {refresh();return;}
+  const activeDraft=()=>!!$('text').value || !$('text').readOnly || !!$('messages').querySelector('input:checked');
+  if (activeDraft() || !$('settings').hidden || $('task').inert) return;
+  const original=initial;
+  const top=$('scroll').scrollTop, position=$('messages').scrollTop;
+  try {
+    const next=await snapshot(initial.limit);
+    if (locked || invalidated || initial!==original || activeDraft() || !$('settings').hidden || !sameChat(next)) return;
+    initial=next;
+    $('diagnose').hidden=true;
+    if ($('status').className==='error' && !original.messages.length) status('');
+    composer.redraw();
+    $('messages').scrollTop=position;
+    $('scroll').scrollTop=top;
+  } catch(e) {status(messages[e.message] || messages.HOST,true);}
+}
 function theme(name) {
   document.documentElement.dataset.theme = name;
   $('theme').querySelector('use').setAttribute('href', name === 'dark' ? '#sun' : '#moon');
@@ -349,7 +422,21 @@ function theme(name) {
   $('theme').setAttribute('aria-label', $('theme').title);
 }
 async function init() {
-  $('version').textContent = chrome.runtime.getManifest().version;
+  $('aboutVersion').textContent = $('version').textContent = chrome.runtime.getManifest().version;
+  $('version').addEventListener('click',async()=>{
+    $('iconMode').value=(await chrome.storage.local.get('iconMode')).iconMode||'auto';
+    $('about').showModal();
+  });
+  $('iconMode').addEventListener('change',()=>chrome.storage.local.set({iconMode:$('iconMode').value}));
+  // In Edge an invisible offscreen document can retain the previous
+  // scheme after a browser-only appearance change. The visible panel can
+  // publish the actual CSS scheme without a timer or page permission.
+  const media=matchMedia('(prefers-color-scheme: dark)');
+  const announce=()=>chrome.storage.session.set({panelScheme:{dark:media.matches,at:Date.now()}});
+  media.addEventListener('change',announce);
+  document.addEventListener('visibilitychange',()=>{if (!document.hidden) announce();});
+  chrome.storage.onChanged.addListener((c,area)=>{if (area==='local' && c.iconMode?.newValue==='auto') announce();});
+  announce();
   $('refreshChat').addEventListener('click', e => { if (e.isTrusted) refresh(); });
   $('grant').addEventListener('click', async e => {
     if (!e.isTrusted) return;
@@ -387,7 +474,7 @@ async function init() {
   $('chat').title = initial.title + ' · ' + initial.chat.slice(-8);
   $('project').addEventListener('change', () => selectProject());
   $('thread').addEventListener('change', selectSession);
-  click('edit', () => { status(''); edit($('settings').hidden); });
+  click('edit', () => { status(''); edit($('settings').hidden); refreshCatalog(); });
   click('details', () => panel('details', 'idRow', $('idRow').hidden));
   click('copyId', async () => {
     try {
@@ -410,10 +497,10 @@ async function init() {
   click('remove', () => act('unbind'));
   click('send', () => act('send'));
   status('Ищу проекты и сессии Codex…');
-  preview = await call('preview');
   // Returning a report only requires the binding and the destination editor.
   // A missing or still streaming ChatGPT transcript must not block the inbox.
   center.restore().catch(()=>{});
+  preview = await call('preview');
   let readError;
   try {
     const data=await snapshot();
@@ -423,6 +510,8 @@ async function init() {
   } catch(e) { readError=e; }
   composer.init();
   await render(preview);
+  const catalogTimer=setInterval(refreshCatalog,30000);
+  window.addEventListener('pagehide',()=>clearInterval(catalogTimer),{once:true});
   status('');
   if (preview.queueProof) queueStatus(preview.last, true);
   composer.reportDraft();

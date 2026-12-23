@@ -44,7 +44,7 @@ function rejectRequest({ id, method }) {
 }
 
 // One private stdio server per operation. Never share a parser across threads.
-async function withServer(cwd, operation, executable = cli, timeout = 180000) {
+async function withServer(cwd, operation, executable = cli, timeout = 180000, projectApi = false) {
   if (!fs.existsSync(executable)) throw Error('CLI_MISSING');
   const child = spawn(executable, ['app-server', '--stdio'], {
     cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore']
@@ -128,9 +128,10 @@ async function withServer(cwd, operation, executable = cli, timeout = 180000) {
     }
   }
   try {
-    await rpc('initialize', { clientInfo: { name: 'expc_codexbridge', title: 'CodexBridge', version: '0.1' } });
+    const info = await rpc('initialize', { clientInfo: { name: 'expc_codexbridge', title: 'CodexBridge', version: '0.1' },
+      ...(projectApi ? { capabilities: { experimentalApi:true } } : {}) });
     write({ method: 'initialized', params: {} });
-    return await operation({ rpc, turn });
+    return await operation({ rpc, turn, codexHome:info?.codexHome });
   } finally {
     clearTimeout(timer);
     child.stdin.end();

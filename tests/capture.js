@@ -29,6 +29,11 @@ async function run() {
     const page = await browser.newPage();
     await page.route('**/*', r => r.fulfill({ contentType: 'text/html', body: '<main></main>' }));
     await page.goto(url);
+    await page.setContent('<main><article data-turn-key="pair"><div data-user-transcript>голос Ω</div>' +
+      '<div data-message-role="assistant"><div data-voice-transcript>ответ ✨</div></div></article></main>');
+    const pairList=await page.evaluate(capture,{list:true});
+    assert.deepEqual(pairList.messages.map(m=>[m.author,m.text]),[['user','голос Ω'],['assistant','ответ ✨']]);
+    console.log('PASS voice transcript pair in source order');
     let compared = 0;
     async function check(label, html, expected, mutate) {
       await page.setContent('<title>++ Alpha ++ - ChatGPT</title><main>' + html + '</main>');
@@ -275,6 +280,7 @@ async function run() {
         } finally { await probe.close(); }
       }));
     }
+    await check('explicit voice author without a role wrapper', '<div data-assistant-transcript>Результат ✓</div>', 'Результат ✓');
     await check('multiple tasks', reply(block + block), wholeBlock+'\n\n'+wholeBlock);
     await check('no fallback to older turn', reply('old') + user, { error: 'WAIT_REPLY' });
     await check('no role inference', '<div class="markdown">unknown</div>', { error: 'NO_ROLE' });

@@ -25,31 +25,36 @@
 
 ### Current capabilities
 
-- Native Microsoft Edge sidebar with light and dark themes.
-- Your last explicitly selected destination persists across chats. Check the thread UUID before sending.
-- Selection of messages and individual content blocks; editable Markdown preview.
-- Native Messaging bridge and Codex Desktop queue transport without taking over an active session.
-- Outgoing and incoming task panels, local SQLite history and duplicate protection.
-- Read-only retrieval of existing thread results through Codex App Server; no automatic submission to ChatGPT.
-- Cross-project transfer in conversation order. Message headers do not determine or block the destination.
+- Choose an existing Codex Desktop thread from any saved ChatGPT chat. CoBr remembers the confirmed destination for each chat. Several chats can share a thread.
+- Send a task or correction through Desktop Queue. The thread you choose determines the destination, even when the message mentions another project.
+- Preview and edit messages, Markdown blocks or text fragments. Your original messages stay intact.
+- The Outbox and Inbox update every three seconds while the panel is visible. Refresh checks receipts and replies without resending. A queue receipt confirms queueing only.
+- Each packet retains its source chat and thread. Switching tabs cannot redirect a reply. Ambiguous replies stay unlinked. Copy selected blocks or insert them into an empty draft in the original chat.
+- Satin Amethyst and Satin Champagne themes. Click the version for About and the new cobra-and-bridge icon modes **Auto / Light / Dark**.
 
 ### Project status
 
-**0.9** · [Windows x64 ZIP](Distrib/CoBr-0.9.zip) · [SHA-256](Distrib/CoBr-0.9.zip.sha256) · [Installation and updates](Distrib/INSTALL.txt). Check the selected thread and preview before sending. A queue receipt confirms queueing only.
+**[CoBr 1.0 Stable](https://github.com/AlexHDman/EXPC-CoBr/releases/tag/v1.0)** · [Windows x64 ZIP](https://github.com/AlexHDman/EXPC-CoBr/releases/download/v1.0/CoBr-1.0.zip) · [SHA-256](https://github.com/AlexHDman/EXPC-CoBr/releases/download/v1.0/SHA256SUMS.txt) · [Changelog](CHANGELOG.md)
+
+### Install or update
+
+1. Use Windows x64, Edge with Side Panel support, Node.js 26, .NET Framework 4.x, the npm Codex CLI and a signed-in Codex Desktop with `queue`. [Requirements and upgrade instructions](INSTALL.txt).
+2. Compare `Get-FileHash .\CoBr-1.0.zip -Algorithm SHA256` with the checksum. Extract the ZIP to a permanent writable folder.
+3. For a new installation, run `.\tools\register.ps1 -CheckOnly` in that folder, then `.\tools\register.ps1` to register the native host for the current Windows user.
+4. In `edge://extensions`, enable Developer mode, choose **Load unpacked** and select `extension`. Pin CoBr and open a saved ChatGPT chat.
+
+For an upgrade, close the panel and back up the program and private `.local` directory. Replace the program folders in place, preserve `.local` and reload the existing Edge extension.
 
 ### Platform and privacy
 
-Designed for Windows, Microsoft Edge and Codex Desktop. CoBr uses a local native host and a local SQLite database. Task and report text is stored locally in readable form; protect the Windows account and database accordingly. Do not publish personal conversations, session UUIDs, credentials or local bindings. The distribution excludes local databases and personal runtime data.
+Native Messaging connects Edge to a local agent. SQLite stores readable tasks and replies. Keep the database and profiles private. Avoid secrets in tasks, which are passed as process arguments. [Privacy Policy](PRIVACY.md).
+
+**Moved folders.** Codex Desktop may retain the thread's writer lock after its tab closes, even with an empty queue. In that case recovery returns `BUSY` and keeps the existing binding. Wait for the writer to be released, then check the original UUID and both paths before explicitly retrying recovery. [Recovery and diagnostics](docs/EXPC_BACKLOG.md).
 
 ### Roadmap
 
-- [x] Chat-to-Codex task delivery using existing threads.
-- [x] Native Edge sidebar and selective content transfer.
-- [x] Incoming/outgoing task views and report retrieval in the development build.
-- [ ] Complete real two-way acceptance across projects.
-- [x] Remove content-based routing and header conflicts.
-- [x] Prepare the source snapshot, installation instructions and distribution.
-- [ ] Extend the project dashboard and roadmap tracking.
+- [x] 1.0 · Bidirectional task delivery, original-chat replies and automatic mailbox synchronization.
+- [ ] 1.1 · Follow up on recovery of locked threads after directory moves.
 
 ## Русский
 
@@ -67,36 +72,43 @@ Designed for Windows, Microsoft Edge and Codex Desktop. CoBr uses a local native
 
 ### Возможности
 
-- Штатная правая панель Microsoft Edge, светлая и тёмная темы.
-- Последняя выбранная сессия сохраняется при смене чата. Перед отправкой можно проверить Thread UUID.
-- Выбор блоков и редактируемый предпросмотр Markdown.
-- Локальный Native Messaging и штатная очередь Codex Desktop без захвата активной сессии.
-- Вкладки «Исходящие» и «Входящие», история SQLite и защита от дублирования.
-- Чтение результатов через Codex App Server без возобновления сессии; без автоматической отправки в ChatGPT.
-- Передача между проектами в порядке сообщений чата. Заголовки не определяют адресата и не блокируют отправку.
+- Выбирай существующую сессию Codex Desktop из любого сохранённого чата ChatGPT. Каждый чат запоминает своего адресата. Несколько чатов могут работать с одной сессией.
+- Передавай задания и корректировки через Desktop Queue. Адресата определяет твой выбор, даже если в тексте упомянут другой проект.
+- Проверяй и редактируй сообщения, блоки Markdown и произвольные фрагменты без изменения оригиналов.
+- «Исходящие» и «Входящие» обновляются каждые три секунды при открытой панели. «Обновить» сверяет квитанции и ответы без повторной отправки. Квитанция подтверждает постановку в очередь.
+- Каждый пакет сохраняет исходный чат и сессию. Переключение вкладок не меняет адрес возврата. При неоднозначности ответ не привязывается автоматически. Выбранные блоки можно скопировать или вставить в пустой черновик исходного чата.
+- Темы Satin Amethyst и Satin Champagne. Нажми номер версии, чтобы открыть сведения о CoBr и выбрать режим нового значка с коброй и мостом **Auto / Light / Dark**.
 
 ### Состояние проекта
 
-**0.9** · [ZIP для Windows x64](Distrib/CoBr-0.9.zip) · [SHA-256](Distrib/CoBr-0.9.zip.sha256) · [Установка и обновление](Distrib/INSTALL.txt). Перед отправкой проверь сессию и итоговый пакет. Квитанция подтверждает только постановку в очередь.
+**[CoBr 1.0 Stable](https://github.com/AlexHDman/EXPC-CoBr/releases/tag/v1.0)** · [ZIP для Windows x64](https://github.com/AlexHDman/EXPC-CoBr/releases/download/v1.0/CoBr-1.0.zip) · [SHA-256](https://github.com/AlexHDman/EXPC-CoBr/releases/download/v1.0/SHA256SUMS.txt) · [Изменения](CHANGELOG.md)
+
+### Установка и обновление
+
+1. Нужны Windows x64, Edge с боковой панелью, Node.js 26, .NET Framework 4.x, Codex CLI из npm и Codex Desktop с выполненным входом и командой `queue`. [Требования и инструкция](INSTALL.txt).
+2. Сверь результат `Get-FileHash .\CoBr-1.0.zip -Algorithm SHA256` с контрольной суммой. Распакуй архив в постоянную папку с правом записи.
+3. При первой установке запусти из этой папки в PowerShell `.\tools\register.ps1 -CheckOnly`, затем `.\tools\register.ps1` для регистрации локального агента у текущего пользователя Windows.
+4. В `edge://extensions` включи режим разработчика, нажми «Загрузить распакованное» и выбери каталог `extension`. Закрепи значок и открой сохранённый чат ChatGPT.
+
+При обновлении закрой панель и сохрани копию программы и приватной папки `.local`. Замени папки программы по прежнему пути, сохрани `.local` и перезагрузи расширение в Edge.
 
 ### Платформа и конфиденциальность
 
-Windows, Microsoft Edge и Codex Desktop. CoBr использует локальный Native Messaging и SQLite. Текст заданий и отчётов хранится локально в открытом виде; обеспечь защиту учётной записи Windows и базы данных. Не публикуй переписку, UUID личных сессий, секреты и рабочие привязки.
+Edge связывается с локальным агентом через Native Messaging. Задания и ответы хранятся в SQLite открытым текстом. Не передавай базу и профили другим людям. Задание передаётся аргументом процесса, поэтому исключи из него секреты. [Конфиденциальность](PRIVACY.md).
+
+**Перенос каталога.** Codex Desktop может удерживать блокировку записи даже после закрытия вкладки и при пустой очереди. В этом случае восстановление завершается с `BUSY`, прежняя привязка сохраняется. После освобождения сессии проверь исходный UUID и оба пути перед ручным повтором. [Восстановление и диагностика](docs/EXPC_BACKLOG.md).
 
 ### Дорожная карта
 
-- [x] Передача заданий ChatGPT → Codex в существующие сессии.
-- [x] Правая панель Edge и выбор содержимого.
-- [x] Исходящие, входящие и чтение отчётов в предварительной сборке.
-- [ ] Полная двусторонняя ручная приёмка на нескольких проектах.
-- [x] Удаление маршрутизации по тексту и конфликтов заголовков.
-- [x] Подготовка исходников, инструкции и дистрибутива.
-- [ ] Расширение центра управления проектами и дорожными картами.
+- [x] 1.0 · Двусторонняя связь, возврат в исходный чат и автоматическая синхронизация.
+- [ ] 1.1 · Дальнейшая работа над восстановлением занятых сессий при переносе каталогов.
 
 ---
 
 ### Resources / Ресурсы
 
+- [Build and tests / Сборка и проверки](docs/EXPC_CHECKPOINT.md)
+- [Previous release / Предыдущий релиз v0.9](https://github.com/AlexHDman/EXPC-CoBr/releases/tag/v0.9)
 - [Codex App Server documentation](https://developers.openai.com/codex/app-server/)
 - [Microsoft Edge sidebar documentation](https://learn.microsoft.com/en-us/microsoft-edge/extensions/developer-guide/sidebar)
 - [EXPC Frontier 2035](https://github.com/AlexHDman/EXPC-Frontier-2035) — related concepts / смежные концепции
