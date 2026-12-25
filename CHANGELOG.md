@@ -1,3 +1,17 @@
+# CoBr 1.3 Stable · 2026-12-25
+
+## Русский
+
+- Выбери проект и сессию из каталога Codex Desktop или нажми карандаш и проверь UUID либо ссылку **codex://threads/**. Перед перепривязкой сверь сессию и каталог. Переименование сохраняет связь по UUID. Прежние ответы возвращаются в исходный чат.
+- В компактной панели с темами Satin Amethyst и Satin Champagne золотая плашка отмечает задания. В трёх строках видны проект, модель и задача. Улучшены контраст и читаемость шрифта. Можно выбрать только блок задания и оставить обсуждение за пределами пакета.
+- Входящие и исходящие синхронизируются каждые три секунды при открытой панели. Для единственной установки используй **Distrib/extension**. Дальнейшие обновления применяются кнопкой «Перезагрузить».
+
+## English
+
+- Choose a named project and session from the Codex Desktop catalog, or verify a thread UUID or a **codex://threads/** link with the pencil control. Confirm the session and directory before rebinding. Renames keep the UUID link intact. Older replies keep their original return route.
+- The compact sidebar uses Satin Amethyst and Satin Champagne. Gold task badges mark three-line previews of the project, model and assignment. Improved contrast and regular-weight message text make discussion easier to scan. Select just the task block to leave discussion out of the package.
+- The Inbox and Outbox synchronize every three seconds while the panel is open. Keep one installation in **Distrib/extension** and use Reload for future updates.
+
 # CoBr 1.0 Stable · 2026-12-24
 
 ## Русский

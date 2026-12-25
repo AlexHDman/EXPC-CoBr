@@ -1,8 +1,10 @@
-# CoBr 1.0 · Privacy Policy / Конфиденциальность
+# CoBr 1.3 · Privacy Policy / Конфиденциальность
 
-**EXPC · 2026-12-20** · [Contact / Связь](https://github.com/AlexHDman/EXPC-CoBr/issues)
+**EXPC · 2026-12-25** · [Contact / Связь](https://github.com/AlexHDman/EXPC-CoBr/issues)
 
 ## Русский
+
+При проверке UUID локальный агент сверяет метаданные сессии через Codex App Server. В SQLite хранится контрольная метка выбора каждого чата для обнаружения потери записи.
 
 Кнопка ⧉ записывает только отмеченные блоки отчёта в системный буфер обмена. Они могут попасть в историю буфера или синхронизацию Windows в зависимости от настроек. CoBr не читает содержимое буфера.
 
@@ -15,6 +17,8 @@ CoBr помогает передать выбранные сообщения и�
 Данные агента остаются до удаления владельцем. Удаление расширения не стирает базу. Для удаления отключи расширение, отмени регистрацию агента по INSTALL.txt, затем удали личную папку `.local` и её копии, если история больше не нужна. Будут потеряны привязки и защита от повторов. История ChatGPT и Codex управляется отдельно. Обращайся через [проект](https://github.com/AlexHDman/EXPC-CoBr) без отправки содержимого чатов или личных данных.
 
 ## English
+
+The local agent verifies thread UUIDs against Codex App Server metadata. SQLite stores a per-chat choice marker to detect missing selections.
 
 The ⧉ button writes only selected report blocks to the system clipboard. Windows clipboard history or sync may retain the text depending on your settings. CoBr does not read the clipboard.
 

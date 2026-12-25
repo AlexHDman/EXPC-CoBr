@@ -7,18 +7,6 @@ const { request } = require('./catalog');
 const origin = 'chrome-extension://noppdmjcbfdjdpdknbncmeaalagnhcaf/';
 const local = path.join(__dirname, '../.local');
 
-function approved(caller) {
-  if (caller===origin) return true;
-  if (!/^chrome-extension:\/\/[a-p]{32}\/$/.test(caller)) return false;
-  try {
-    const entry=JSON.parse(fs.readFileSync(path.join(local,'expc.codexbridge.json'),'utf8'));
-    return entry.type==='stdio' && entry.name==='expc.codexbridge' &&
-      entry.path.toLowerCase()===path.join(__dirname,'Host.exe').toLowerCase() &&
-      Array.isArray(entry.allowed_origins) && entry.allowed_origins.length===2 &&
-      entry.allowed_origins[0]===origin && entry.allowed_origins[1]===caller;
-  } catch { return false; }
-}
-
 function receive() {
   function readExact(length) {
     const buffer = Buffer.alloc(length);
@@ -71,7 +59,7 @@ async function listen(submit) {
 }
 
 async function run() {
-  if (!approved(process.argv[2])) { process.exitCode = 2; return; }
+  if (process.argv[2] !== origin) { process.exitCode = 2; return; }
   const msg = receive();
   if (msg?.op === 'domCounts') {
     // Fixed schema and filename. Discard everything except bounded marker counts.

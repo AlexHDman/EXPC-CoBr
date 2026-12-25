@@ -272,10 +272,14 @@ async function sync(db,server=withServer) {
     await server(path.resolve(__dirname,'..'),async ({rpc})=>{
       for (const [threadId,jobs] of groups) {
         try {
-          const profile={threadId,cwd:jobs[0].cwd};
-          if (jobs.some(j=>j.cwd!==profile.cwd || !current(db,j.id))) throw Error('STALE_TARGET');
           const meta=await rpc('thread/read',{threadId,includeTurns:false});
+          // Existing receipts keep the original path. A later confirmed path
+          // for this UUID permits reading history, never redirecting a packet.
+          const profile={threadId,cwd:meta.thread?.cwd};
           verifyThread(meta.thread,profile);
+          const verified=jobs.some(j=>j.cwd!==profile.cwd) && db.prepare("SELECT 1 FROM sqlite_master WHERE name='chat_choices'").get() && db.prepare('SELECT chat FROM chat_choices WHERE threadId=? AND cwd=? AND target IS NOT NULL')
+            .all(threadId,profile.cwd).some(({chat})=>destination(db,chat)?.threadId===threadId);
+          if (jobs.some(j=>!current(db,j.id) || (j.cwd!==profile.cwd && !verified))) throw Error('STALE_TARGET');
           // Check new and in-flight receipts at the head even if another
           // receipt in this thread is resuming an older history page.
           const batches=Map.groupBy(jobs,j=>j.inputId && j.turnId && j.cursor || '');
@@ -352,7 +356,10 @@ function validMessage(m) {
 
 async function request(db,m) {
   if (!validMessage(m)) throw Error('INVALID');
-  if (m.op==='boxRoute') return db.prepare('SELECT b.target,x.threadId AS thread FROM bindings b JOIN binding_details x USING(chat) WHERE b.chat=?').get(m.chat)||{};
+  if (m.op==='boxRoute') {
+    const chosen=destination(db,m.chat);
+    return chosen?.threadId ? {target:chosen.target,thread:chosen.threadId} : {};
+  }
   if (m.op==='boxCounts') {
     if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='center_jobs'").get())return {in:0,out:0};
     const value=counts(db);

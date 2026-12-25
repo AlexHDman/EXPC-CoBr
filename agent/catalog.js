@@ -30,7 +30,10 @@ function directory(input) {
 
 function exclusion(t) {
   if (!uuid.test(t?.id)) return 'INVALID_ID';
-  if (t.ephemeral) return 'EPHEMERAL';
+  if (t.ephemeral || t.temporary || t.isTemporary) return 'EPHEMERAL';
+  if (t.archived || t.archivedAt) return 'ARCHIVED';
+  if (t.agentRole || t.agentNickname || t.isService || t.isTest ||
+      ['service','test','temporary','automation'].includes(t.threadSource)) return 'SERVICE';
   if (t.attachedToThreadId) return 'ATTACHED';
   if (t.parentThreadId || t.source?.subAgent) return 'CHILD';
   if (t.forkedFromId) return 'FORK';
@@ -62,13 +65,21 @@ function displayPath(s) {
   try { return localPath(s); } catch { return ''; }
 }
 
+function temporaryDirectory(cwd) {
+  const relative = path.relative(require('node:os').tmpdir(), cwd);
+  return !relative || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
+}
+
 async function projectList(rpc) {
   const result = new Map();
   await pages(rpc, 'project/list', {}, p=>{
     if (!label(p?.id) || !Array.isArray(p.roots)) throw Error('CATALOG');
-    const roots = [...new Set(p.roots.map(r=>displayPath(r?.path)).filter(Boolean))];
-    if (roots.length && roots.every(r=>demos.has(r.toLowerCase()))) return;
-    const name = label(p.name) || (roots[0] && path.basename(roots[0])) || 'Без названия';
+    const roots = [...new Set(p.roots.map(r=>displayPath(r?.path))
+      .filter(r=>r && !demos.has(r.toLowerCase()) && !temporaryDirectory(r)))];
+    if (p.roots.length && !roots.length) return;
+    const name=label(p.name);
+    if(!name || p.archived || p.temporary || p.isTest || p.isService || p.ephemeral ||
+       /^(?:[a-z]:[\\/]|\\\\)/i.test(name) || /^(?:test|demo|temporary|тест|демо)$/iu.test(name))return;
     const project = { id:p.id, name, roots };
     const old = result.get(p.id);
     if (old && JSON.stringify(old)!==JSON.stringify(project)) throw Error('CATALOG');
@@ -77,18 +88,25 @@ async function projectList(rpc) {
   return [...result.values()];
 }
 
-async function discover(rpc, configured, routes = new Map(), unavailable = []) {
+async function discover(rpc, configured, routes = new Map(), unavailable = [], exact = null) {
   const profiles = [], rows = new Map(), paths = new Map();
   const byId = new Map(configured.map(p => [p.threadId, p]));
   const byPath = new Map(configured.map(p => [p.cwd.toLowerCase(), p]));
-  await pages(rpc, 'thread/list', { archived:false, sortKey:'updated_at', sourceKinds,
-    modelProviders:[], currentAccountOnly:true, useStateDbOnly:true }, t=>{
-    if (typeof t?.id !== 'string' || !uuid.test(t.id)) return;
+  const collect=t=>{
+    if (typeof t?.id !== 'string' || !uuid.test(t.id) || (exact && t.id!==exact)) return;
     const prior = rows.get(t.id);
     if (prior && (prior.cwd!==t.cwd || prior.projectId!==t.projectId ||
         exclusion(prior)!==exclusion(t))) throw Error('CATALOG');
     if (!prior || prior.updatedAt < t.updatedAt) rows.set(t.id,t);
-  });
+  };
+  const scope={archived:false,sortKey:'updated_at',sourceKinds,modelProviders:[],currentAccountOnly:true};
+  await pages(rpc,'thread/list',{...scope,useStateDbOnly:true,
+    ...(exact ? {includedThreadIds:[exact]} : {})},collect);
+  // The included-ID query is index-only. A non-indexed thread must also
+  // appear in current-account discovery before any metadata is returned.
+  if(exact && !rows.size){
+    await pages(rpc,'thread/list',{...scope,useStateDbOnly:false},collect);
+  }
   for (const t of rows.values()) {
     const mapping = routes.get(t.id);
     const candidate = mapping?.cwd ?? t.cwd;
@@ -123,62 +141,57 @@ async function discover(rpc, configured, routes = new Map(), unavailable = []) {
   return profiles;
 }
 
-// Project membership affects presentation only. A project can contain several
-// roots, and the same root can belong to multiple projects. Never infer a cwd.
-function groupCatalog(db, projects, profiles, unavailable, view) {
-  const dirs = new Map(), byRoot = new Map(), byId = new Map();
-  const entries = new Map(profiles.map(p=>[p.threadId,p]));
-  const mappings = new Map(profiles.filter(p=>p.originalCwd).map(p=>[p.originalCwd.toLowerCase(),p.cwd]));
-  for (const p of projects) {
-    const roots = p.roots;
-    const group = 'project/' + p.id;
-    const first = roots[0] || '';
-    const row = { name:p.name, cwd:mappings.get(first.toLowerCase()) || first, group };
-    byId.set(p.id,row);
-    dirs.set(group,row);
-    for (const root of roots) {
-      const key = root.toLowerCase();
-      if (byRoot.has(key) && byRoot.get(key)!==row) byRoot.set(key,null);
-      else byRoot.set(key,row);
-    }
-  }
-  for (const p of projects) {
-    if (p.roots.some(r=>byRoot.get(r.toLowerCase())===null)) byId.get(p.id).shared=true;
-  }
-  const used = new Set();
-  for (const item of [...view.options,...unavailable]) {
-    if (item.demo) continue;
-    const data = entries.get(item.threadId) || item;
-    const key = item.cwd.toLowerCase();
-    const project = data.projectId ? byId.get(data.projectId) :
-      byRoot.has(key) ? byRoot.get(key) : data.originalCwd && byRoot.get(data.originalCwd.toLowerCase());
-    if (project) {
-      item.group = project.group;
-      item.displayName = project.name;
-    } else {
-      // Unassigned / shared roots stay addressable by actual directory.
-      const name = item.name || path.basename(item.cwd) || item.cwd || 'Недоступный каталог';
-      if (!dirs.has(key)) dirs.set(key,{cwd:item.cwd,
-        name:byRoot.has(key) ? name+' · общий каталог' : name,...(!key ? {group:'unsupported'} : {})});
-      if (!key) item.group='unsupported';
-    }
-    used.add(key);
-  }
-  for (const row of db.prepare('SELECT cwd FROM manual_projects').all()) {
-    let cwd;
-    try { cwd=directory(row.cwd); } catch { continue; }
-    const key=cwd.toLowerCase();
-    if (!used.has(key) && !byRoot.get(key) && !demos.has(key)) dirs.set(key,{cwd,name:path.basename(cwd)||cwd});
-  }
-  if (view.current) {
-    const opt=view.options.find(p=>p.key===view.current.key);
-    if (opt?.displayName) view.current.displayName=opt.displayName;
-  }
-  return [...dirs.values()].sort((a,b)=>a.name.localeCompare(b.name,'ru') || a.cwd.localeCompare(b.cwd,'ru'));
+// Names and project membership are presentation metadata. Only Desktop
+// projects may be listed. Unassigned threads remain addressable by UUID.
+function membership(projects,p) {
+  // A verified relocation can retain its Desktop project root.
+  // Never guess between two different projects that claim those roots.
+  const paths=[p.cwd,p.originalCwd].filter(Boolean).map(d=>d.toLowerCase());
+  const exact=p.projectId ? projects.filter(q=>q.id===p.projectId) :
+    projects.filter(q=>q.roots.some(d=>paths.includes(d.toLowerCase())));
+  const project=exact.length===1 ? exact[0] : null;
+  return {project,ambiguous:exact.length>1,displayName:project?.name ||
+    (exact.length>1?'Общий каталог':p.projectId?'Проект недоступен':'Без проекта')};
 }
 
-// Explicit local operation only. The extension cannot nominate a working
-// directory or invoke a resume. Project roots are evidence, never a redirect.
+function groupCatalog(projects,profiles,unavailable,view) {
+  const byId=new Map(profiles.map(p=>[p.threadId,p]));
+  const groups=projects.map(p=>({name:p.name,cwd:p.roots[0]||'',group:'project/'+p.id}));
+  for (const item of [...view.options,...unavailable]) {
+    const p=byId.get(item.threadId) || item;
+    const {project,displayName,ambiguous}=membership(projects,p);
+    item.displayName=displayName;
+    if(project && p.cwd && !temporaryDirectory(p.cwd) &&
+       !['SERVICE','CHILD','EPHEMERAL','ATTACHED','FORK','NOT_ROOT','SOURCE','ARCHIVED'].includes(item.reason))item.group='project/'+project.id;
+    else item.manualOnly=true;
+    if(ambiguous)item.ambiguous=true;
+    if(item.allowed)item.name=displayName;
+  }
+  if(view.current){
+    const opt=view.options.find(p=>p.key===view.current.key);
+    if(opt)Object.assign(view.current,opt);
+    else {
+      const prior=membership(projects,{cwd:view.current.cwd||''});
+      view.current.displayName=prior.displayName;
+      view.current.session ||= unavailable.find(p=>p.threadId===view.current.threadId)?.session;
+    }
+  }
+  return groups.sort((a,b)=>a.name.localeCompare(b.name,'ru') || a.cwd.localeCompare(b.cwd,'ru'));
+}
+
+function parseThreadRef(value){
+  const raw=value.trim().replace(/^codex:\/\/threads\//i,'').toLowerCase();
+  if(!uuid.test(raw))throw Error('INVALID_UUID');
+  return raw;
+}
+
+// Lock confirmation to what was displayed. A changed path, identity or
+// destination label requires another review, even with the same UUID.
+function choiceProof(chat,revision,p,projects) {
+  const m=membership(projects,p);
+  return digest('choice',chat,revision,p.threadId,p.cwd,p.key,m.project?.id,m.displayName,p.session);
+}
+
 function routeKey(configured,id,cwd) {
   const preset=configured.find(p=>p.cwd.toLowerCase()===cwd.toLowerCase());
   return digest(preset?.name || path.basename(cwd) || cwd,cwd,id);
@@ -305,11 +318,13 @@ async function mapProject(db, configured, rpc, threadId, from, to, options={}) {
   return {...route,changed:true};
 }
 
-async function verifySelection(rpc, selected, binding = false) {
+async function verifySelection(rpc, selected, binding = false, review = false) {
   if (binding && selected.originalCwd) return resume(rpc, selected);
   const { thread } = await rpc('thread/read', { threadId: selected.threadId, includeTurns: false });
   if (exclusion(thread)) throw Error('WRONG_THREAD_OR_CWD');
   verifyThread(thread, selected);
+  if(review && ((thread.projectId || null)!==selected.projectId ||
+      (label(thread.name)||'Без названия')!==selected.session))throw Error('STALE_TARGET');
 }
 
 async function catalogRequest(db, configured, msg, rpc, projects = []) {
@@ -320,17 +335,41 @@ async function catalogRequest(db, configured, msg, rpc, projects = []) {
     added = directory(msg.directory);
     if (demos.has(added.toLowerCase())) throw Error('DEMO');
   }
-  const unavailable = [];
-  const profiles = await discover(rpc, configured, projectRoutes(db), unavailable);
-  const request = added ? { op: 'preview', chat: msg.chat, title: msg.title, manual: msg.manual } : msg;
+  const unavailable=[], routes=projectRoutes(db);
+  const resolving=msg.op==='resolve';
+  const ref=msg.threadRef===undefined ? null : parseThreadRef(msg.threadRef);
+  const saved=msg.manual==='chat' ? destination(db,msg.chat) : undefined;
+  const profiles=await discover(rpc,configured,routes,unavailable,ref);
+  if(ref){
+    const selected=profiles.find(p=>p.threadId===ref && !p.demo);
+    if(!selected){
+      const reason=unavailable.find(p=>p.threadId===ref)?.reason;
+      if(reason==='DIRECTORY')throw Error('THREAD_DIRECTORY');
+      if(['ROUTE_CHANGED','CONFIG_CHANGED'].includes(reason))throw Error('WRONG_THREAD_OR_CWD');
+      throw Error('THREAD_UNAVAILABLE');
+    }
+    if(membership(projects,selected).ambiguous)throw Error('AMBIGUOUS_DIRECTORY');
+    if(resolving)await verifySelection(rpc,selected,false,true);
+    else if(selected.key!==msg.target)throw Error('STALE_TARGET');
+  } else if(msg.op==='preview' && saved?.threadId && uuid.test(saved.threadId) &&
+      !profiles.some(p=>p.threadId===saved.threadId) && !unavailable.some(o=>o.threadId===saved.threadId)){
+    // Restore by the saved UUID even if the automatic list omitted it.
+    // Never change the stored choice or accept a different working directory.
+    const extra=await discover(rpc,configured,routes,unavailable,saved.threadId);
+    profiles.push(...extra);
+  }
+  const request = (added || resolving) ? { op: 'preview', chat: msg.chat, title: msg.title, manual: msg.manual } : msg;
   if (msg.op === 'bind' || msg.op === 'rebind') {
     const selected = profiles.find(p => p.key === msg.target);
     if (!selected) throw Error('STALE_TARGET');
+    if(msg.manual==='chat' && membership(projects,selected).ambiguous)throw Error('AMBIGUOUS_DIRECTORY');
+    if(msg.choiceProof && (
+        msg.choiceProof!==choiceProof(msg.chat,msg.revision,selected,projects))) throw Error('STALE_TARGET');
     if (selected.originalCwd && !msg.manual) {
       const before = await handle(db, profiles, { op: 'preview', chat: msg.chat, title: msg.title });
       if (before.revision !== msg.revision || !!before.current !== (msg.op === 'rebind')) throw Error('STALE_TARGET');
     }
-    await verifySelection(rpc, selected, !msg.manual);
+    await verifySelection(rpc, selected, !msg.manual, !!msg.choiceProof);
   }
   const view = await handle(db, profiles, request);
   if (view.state === 'bound' && !['bind', 'rebind'].includes(msg.op)) {
@@ -347,8 +386,13 @@ async function catalogRequest(db, configured, msg, rpc, projects = []) {
     if (view.prior?.active) view.prior = null;
   }
   if (added) db.prepare('INSERT OR IGNORE INTO manual_projects(cwd) VALUES(?)').run(added);
-  const groups = groupCatalog(db, projects, profiles, unavailable, view);
-  return { ...view, projects:groups, unavailable, added };
+  const groups = groupCatalog(projects,profiles,unavailable,view);
+  if(msg.manual==='chat'){
+    const index=new Map(profiles.map(p=>[p.threadId,p]));
+    for(const item of view.options)item.choiceProof=choiceProof(msg.chat,view.revision,index.get(item.threadId),projects);
+  }
+  const resolved=resolving ? view.options.find(o=>o.threadId===ref) : undefined;
+  return { ...view, projects:groups, unavailable, added, resolved };
 }
 
 async function request(db, configured, msg, live) {
@@ -373,7 +417,18 @@ async function request(db, configured, msg, live) {
     const name = preset?.name || path.basename(cwd) || cwd;
     const key = digest(name, cwd, threadId);
     if (key !== msg.target) throw Error('STALE_TARGET');
-    const profile = { key, name, cwd, threadId, names:preset?.names || new Set([normalize(name)]) };
+    // A five-minute UI proof alone cannot establish that the thread still
+    // belongs to this account and directory at dispatch time.
+    const profile=await withServer(root,async({rpc})=>{
+      const items=await discover(rpc,configured,projectRoutes(db),[],threadId);
+      const current=items.find(p=>p.threadId===threadId && p.cwd===cwd && p.key===key && !p.demo);
+      if(!current)throw Error('STALE_TARGET');
+      await verifySelection(rpc,current);
+      let projects=[];
+      try{projects=await projectList(rpc);}
+      catch(e){if(!/^RPC_project\/list_-(32601|32600)$/.test(e.message))throw e;}
+      return {...current,name:membership(projects,current).displayName};
+    },undefined,20000,true);
     return handle(db, [profile], msg, enqueue);
   }
   // Probe the project API before any operation that could change SQLite.

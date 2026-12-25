@@ -56,6 +56,9 @@ async function run() {
       assert.ok(!result.error, result.error);
       return result.messages;
     };
+    const literal='Обычный текст\nЗадание Codex\n  источник Ω';
+    const toolbar='<div><span>Обычный текст</span><button>Копировать</button></div>';
+    await check('code toolbar excluded, literal content preserved',reply(toolbar+'<pre><code>'+literal+'</code></pre>'),fenced(literal));
     const history = Array.from({length: 5}, (_, i) => user.replace('USER INPUT', 'U' + i) + reply('A' + i)).join('');
     const recent = await list(history);
     assert.deepEqual(recent.map(m => m.text), ['U2','A2','U3','A3','U4','A4']);

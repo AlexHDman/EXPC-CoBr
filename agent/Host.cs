@@ -2,8 +2,6 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
-using System.Text.RegularExpressions;
-using System.Web.Script.Serialization;
 
 // Edge accepts an executable without script arguments. A live turn may
 // receive further bounded frames over the same authenticated native port.
@@ -18,35 +16,11 @@ internal static class Host
         return data;
     }
 
-    private const string Unpacked = "chrome-extension://noppdmjcbfdjdpdknbncmeaalagnhcaf/";
-    public sealed class Registration
-    {
-        public string name { get; set; }
-        public string path { get; set; }
-        public string type { get; set; }
-        public string[] allowed_origins { get; set; }
-    }
-
-    private static bool Approved(string caller)
-    {
-        if (caller == Unpacked) return true;
-        if (!Regex.IsMatch(caller, @"\Achrome-extension://[a-p]{32}/\z")) return false;
-        try {
-            string root = AppDomain.CurrentDomain.BaseDirectory;
-            string file = Path.Combine(root, @"..\.local\expc.codexbridge.json");
-            if (new FileInfo(file).Length > 16384) return false;
-            var entry = new JavaScriptSerializer().Deserialize<Registration>(File.ReadAllText(file));
-            return entry.name == "expc.codexbridge" && entry.type == "stdio" &&
-                String.Equals(entry.path, Path.Combine(root, "Host.exe"), StringComparison.OrdinalIgnoreCase) &&
-                entry.allowed_origins.Length == 2 && entry.allowed_origins[0] == Unpacked &&
-                entry.allowed_origins[1] == caller;
-        } catch (Exception) { return false; }
-    }
-
     private static int Main(string[] args)
     {
-        if (args.Length == 0 || !Approved(args[0])) return 2;
-        string origin = args[0];
+        const string origin = "chrome-extension://noppdmjcbfdjdpdknbncmeaalagnhcaf/";
+        if (args.Length == 0 || !String.Equals(args[0], origin, StringComparison.Ordinal))
+            return 2;
 
         string dir = AppDomain.CurrentDomain.BaseDirectory;
         string node = Path.Combine(Environment.GetFolderPath(

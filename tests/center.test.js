@@ -14,10 +14,10 @@ function setup(t) {
   const file=path.join(dir,'test.sqlite');
   let db=openStore(file);
   t.after(()=>db.close());
-  const profiles=profilesFrom(['Example One','ExampleTwo'].map(name=>{
+  const profiles=profilesFrom(['EXPC Radar','WinDiag'].map(name=>{
     const cwd=path.join(dir,name);
     fs.mkdirSync(cwd);
-    return {name,cwd,threadId:randomUUID(),aliases:[name==='ExampleTwo'?'Second Example':'One Example']};
+    return {name,cwd,threadId:randomUUID(),aliases:[name==='WinDiag'?'MS Diag TOOL':'Radar EXPC']};
   }));
   const histories=new Map(),threads=new Map();
   for (const p of profiles) {
@@ -62,10 +62,10 @@ function setup(t) {
     restart:()=>{db.close();db=openStore(file);}};
 }
 
-test('One + ExampleTwo, receipt identities, late correction, pagination, filters, restart and read markers',async t=>{
+test('Radar + WinDiag, receipt identities, late correction, pagination, filters, restart and read markers',async t=>{
   const f=setup(t);
-  const a=await f.add(0,'PROJECT: One Example\nfirst');
-  await f.add(1,'PROJECT: Second Example\nsecond');
+  const a=await f.add(0,'PROJECT: Radar EXPC\nfirst');
+  await f.add(1,'PROJECT: MS Diag TOOL\nsecond');
   a.turn.items.unshift({id:'manual',type:'userMessage',startedAtMs:Date.now()-30000,content:[{type:'text',text:'unrelated'}]});
   f.histories.get(a.p.threadId).unshift({...a.turn,id:randomUUID(),items:[]});
   assert.ok((await f.list('out')).rows.every(r=>r.state==='queued'));
@@ -447,4 +447,38 @@ test('a pinned delivery can resume an older page after a restart',async t=>{
   const recent=await f.add(0,'newer',a.chat);
   await f.run();
   assert.deepEqual(new Set((await f.list()).rows.map(r=>r.itemId)),new Set([a.turn.items.at(-1).id,recent.turn.items.at(-1).id]));
+});
+
+test('explicit UUID recovery keeps the original receipt and return chat across directory drift',async t=>{
+  const f=setup(t);
+  const [p,q]=f.profiles, chat=randomUUID(), queueId=randomUUID(), text=randomUUID();
+  const call=(profile,op,extra={},dispatch)=>handle(f.db(),[profile],{chat,op,title:'',manual:'chat',...extra},dispatch);
+  const view=await call(p,'preview');
+  const old=await call(p,'bind',{target:p.key,revision:view.revision});
+  const proof=queueProof(f.db(),chat,p.key,old.revision,Date.now(),'chat');
+  await call(p,'send',{text,target:p.key,revision:old.revision,queueProof:proof},(dest,body,reserve)=>{
+    reserve();return {queueId,status:'queued',exitCode:0};
+  });
+  const receipt=()=>f.db().prepare('SELECT * FROM packet_routes JOIN queue_events USING(delivery)').get();
+  const frozen=receipt();
+  f.threads.get(p.threadId).cwd=q.cwd;
+  f.histories.get(p.threadId).push({id:randomUUID(),status:'completed',items:[
+    {id:randomUUID(),type:'userMessage',startedAtMs:Date.now(),content:[{type:'text',text}]},
+    {id:randomUUID(),type:'agentMessage',phase:'final_answer',text:'Finished',completedAtMs:Date.now()+1}
+  ]});
+  assert.equal((await f.run()).errors,1);
+  const moved=profilesFrom([{cwd:q.cwd,name:'Moved',threadId:p.threadId,aliases:[]}])[0];
+  const missing=await call(moved,'preview');
+  assert.equal(missing.state,'missing');
+  await call(moved,'rebind',{target:moved.key,revision:missing.revision});
+  f.restart();
+  assert.equal((await f.run()).errors,0);
+  await f.run();
+  const {rows}=await f.list();
+  assert.equal(rows.length,1);
+  const back=await f.box({op:'boxReturn',id:rows[0].id});
+  assert.equal(back.chat,chat);
+  assert.equal(back.thread,p.threadId);
+  assert.equal(back.packetId,frozen.packetId);
+  assert.deepEqual(receipt(),frozen);
 });

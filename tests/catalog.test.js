@@ -7,6 +7,16 @@ const { directory, discover, catalogRequest, mapProject, projectList } = require
 const { resume } = require('../agent/codex');
 const { openStore, handle, profilesFrom } = require('../agent/bridge');
 const cwd = __dirname;
+test('temporary roots are omitted without rejecting a neighbouring project', async () => {
+  const tmp = require('node:os').tmpdir();
+  const next = tmp + '-not-temporary';
+  const projects = await projectList(async () => ({data: [
+    {id:'tmp',name:'Scratch',roots:[{path:tmp}]},
+    {id:'shared',name:'Workspace',roots:[{path:path.join(tmp,'work')},{path:cwd}]},
+    {id:'other',name:'Separate',roots:[{path:next}]}
+  ]}));
+  assert.deepEqual(projects.map(p=>p.roots), [[cwd],[next]]);
+});
 const other = path.resolve(__dirname, '../tools');
 function thread(fields = {}) {
   const id = randomUUID();
@@ -39,7 +49,8 @@ test('paged index deduplicates IDs, excludes child, invalid and temporary thread
       thread({ sessionId: randomUUID() }), thread({ cwd: path.join(cwd, 'missing-folder') })], nextCursor: 'page2' }
       : { data: [a, b], nextCursor: null };
   });
-  assert.equal(res.projects.length, 2);
+  assert.deepEqual(res.projects, []);
+  assert.ok(res.options.every(o=>o.manualOnly));
   assert.equal(res.unavailable.length,7);
   assert.ok(res.unavailable.every(entry=>!entry.key));
   assert.equal(res.options.length, 2);
@@ -57,11 +68,11 @@ test('manual path is canonical, persistent, not a thread and cannot override a d
   }
   for (const dir of [cwd, cwd.toUpperCase(), cwd + '\\']) {
     const r = await run('addProject', { directory: dir });
-    assert.equal(r.projects.length, 1);
+    assert.equal(r.projects.length, 0);
     assert.equal(r.options.length, 0);
   }
   assert.equal(db.prepare('SELECT count(*) n FROM manual_projects').get().n, 1);
-  assert.equal((await run('preview')).projects[0].cwd, cwd);
+  assert.deepEqual((await run('preview')).projects, []);
   await assert.rejects(run('addProject', { directory: path.resolve(cwd, '../demo/Alpha') }), /DEMO/);
   await assert.rejects(run('bind', { directory: cwd }), /INVALID/);
   await assert.rejects(run('bind', { target: 'unknown' }), /STALE_TARGET/);
@@ -72,7 +83,7 @@ test('same folder has multiple threads, rename, refresh, rebind and stale snapsh
   const data = [a,b,c];
   const { run, db, q, rpc } = setup(t, data);
   const initial = await run('preview');
-  assert.equal(initial.projects.length, 2);
+  assert.equal(initial.projects.length, 0);
   const [p1, p2, p3] = initial.options;
   const first = await run('bind', { target: p1.key, revision: initial.revision });
   assert.equal(first.state, 'bound');
@@ -121,7 +132,7 @@ test('demo directories hidden except when restoring the exact 0.3 binding and re
   const config = profilesFrom([{ cwd: demo.cwd, name: 'Alpha', aliases: [], threadId: demo.id }]);
   const { db, run, q } = setup(t, [demo, thread()], config);
   const fresh = await run('preview');
-  assert.equal(fresh.projects.length, 1);
+  assert.equal(fresh.projects.length, 0);
   assert.ok(fresh.options.every(p => !p.demo));
   db.prepare('INSERT INTO bindings VALUES(?,?,?)').run(q.chat, config[0].key, q.title.toLowerCase());
   db.prepare('INSERT INTO receipts VALUES(?,?)').run('retained', 'old');
@@ -183,7 +194,8 @@ test('mapping pins one root across a stale index, bind, reopen, rename and reche
   assert.equal(db.prepare('SELECT count(*) n FROM bindings').get().n, 0);
   reset();
   const v = await run('preview', {}, rpc);
-  assert.deepEqual(v.projects, [{ cwd: other, name: path.basename(other) }]);
+  assert.deepEqual(v.projects, []);
+  assert.equal(v.current,undefined);
   assert.equal(v.options.length, 1);
   assert.equal(v.options[0].threadId, item.id);
   assert.ok(!JSON.stringify(v).includes('originalCwd'));
@@ -282,7 +294,7 @@ test('manual destination survives chat switch and protects old bindings, stale p
   data.push(thread());
   assert.equal((await run('preview',source)).revision,first.revision);
   data.pop();
-  const second=await run('preview',{manual:true,chat:randomUUID(),title:'ExampleTwo'});
+  const second=await run('preview',{manual:true,chat:randomUUID(),title:'WinDiag'});
   assert.equal(second.current.threadId,b.id);
   const packet={...source,op:'send',target:bKey,text:'test',revision:first.revision,queueProof:first.queueProof};
   const profiles=await discover(rpc,[]);

@@ -35,7 +35,7 @@ const composer = (() => {
     center.draft();
     const items = chosen();
     const blocks = scope === 'blocks';
-    const units = blocks ? items.reduce((n,m)=>n+(spans.get(m.key)?.length || markdownBlocks(m.text).length),0) : items.length;
+    const units = blocks ? items.reduce((n,m)=>n+(spans.get(m.key)?.length || messageBlocks(m.text).length),0) : items.length;
     $('listTitle').textContent = blocks ? 'Выбрано блоков' : 'Сообщения';
     $('count').textContent = blocks ? '· ' + units : '· выбрано ' + items.length + ' из ' + list().length;
     for (const id of ['whole','single','blocks']) $(id).setAttribute('aria-pressed',String(scope === id));
@@ -82,16 +82,36 @@ const composer = (() => {
     const toggle = document.createElement('button');
     const head = document.createElement('span');
     head.className = 'row';
-    head.append(icon(m.author === 'user' ? 'person' : 'assistant'), author, icon('arrow'));
+    head.append(icon(m.author === 'user' ? 'person' : 'assistant'), author);
+    head.append(icon('arrow'));
     const text = document.createElement('span');
-    text.className = 'excerpt';
     text.dir = 'auto';
+    const previews = taskPreviews(sourceText(m));
+    function taskCard(lines) {
+      const card = document.createElement('span');
+      card.className = 'taskCard';
+      const tag = document.createElement('span');
+      tag.className = 'taskTag';
+      tag.append(icon('clipboardList'), 'Задание Codex');
+      const summary = document.createElement('span');
+      summary.className = 'excerpt';
+      for (const line of lines) {
+        if (summary.childNodes.length) summary.append('\n');
+        const part = document.createElement('span');
+        if (line.startsWith('PROJECT:')) part.className = 'taskProject';
+        if (/^(ENGINE|REASONING):/.test(line)) part.className = 'taskEngine';
+        part.textContent = line;
+        summary.append(part);
+      }
+      card.append(tag,summary);
+      return card;
+    }
     const body = document.createElement('div');
     body.className = 'parts';
     const blocks = scope === 'blocks';
     if (blocks) {
       m={...m,text:sourceText(m)};
-      for (const [a,b] of markdownBlocks(m.text)) {
+      for (const [a,b] of messageBlocks(m.text)) {
         const unit = document.createElement('div');
         unit.className = 'unit';
         const check = document.createElement('input');
@@ -117,7 +137,7 @@ const composer = (() => {
         source.append(m.text.slice(pos,b));
         check.addEventListener('change', event => {
           if (!event.isTrusted || !canChange()) { draw(); return; }
-          const active = selectedKeys.has(m.key) ? markdownBlocks(m.text) : spans.get(m.key) || [];
+          const active = selectedKeys.has(m.key) ? messageBlocks(m.text) : spans.get(m.key) || [];
           selectedKeys.delete(m.key);
           const next = active.filter(([l,r])=>r<=a || l>=b);
           if (check.checked && !ranges.length) next.push([a,b]);
@@ -135,7 +155,9 @@ const composer = (() => {
       toggle.title = open ? 'Свернуть сообщение' : 'Показать сообщение целиком';
       text.hidden = blocks && open;
       body.hidden = !blocks || !open;
-      text.textContent = open && !blocks ? m.text : m.text.split('\n',3).join('\n');
+      text.className = !open && previews.length ? 'taskPreview' : 'excerpt';
+      if (!open && previews.length) text.replaceChildren(...previews.map(taskCard));
+      else text.textContent = open ? m.text : m.text.split('\n',3).join('\n');
       if (open) expanded.add(m.key); else expanded.delete(m.key);
     }
     expand(expanded.has(m.key));

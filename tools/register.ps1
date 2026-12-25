@@ -1,4 +1,4 @@
-param([switch]$Remove, [switch]$CheckOnly, [ValidatePattern('\A[a-p]{32}\z')][string]$StoreExtensionId)
+param([switch]$Remove, [switch]$CheckOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $name = 'expc.codexbridge'
@@ -25,15 +25,10 @@ foreach ($path in @($exe,"$root\agent\host.js","$env:ProgramFiles\nodejs\node.ex
 $id = 'noppdmjcbfdjdpdknbncmeaalagnhcaf'
 $data = [ordered]@{
     name = $name
-    description = 'CodexBridge 1.0'
+    description = 'CodexBridge'
     path = $exe
     type = 'stdio'
     allowed_origins = @("chrome-extension://$id/")
-}
-# This option is local-only. Use the assigned ID from Partner Center after approval.
-if ($StoreExtensionId) {
-    if ($StoreExtensionId -cnotmatch '\A[a-p]{32}\z' -or $StoreExtensionId -ceq $id) { throw 'Bad Store ID' }
-    $data.allowed_origins += "chrome-extension://$StoreExtensionId/"
 }
 if ($CheckOnly) { $data | ConvertTo-Json; return }
 [void][IO.Directory]::CreateDirectory((Split-Path -Parent $manifest))

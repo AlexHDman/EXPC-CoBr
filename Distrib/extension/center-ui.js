@@ -333,8 +333,9 @@ const center = (() => {
       $('sync').disabled=true;
       try{
         await synchronize('manual');
-        if(box==='compose' && !invalidated && !locked && initial?.chat) {
-          if (!$('settings').hidden) await refreshCatalog();
+        if(box==='compose' && !invalidated && !locked) {
+          if (!initial?.chat || !preview) refresh();
+          else if (!$('settings').hidden) await refreshCatalog();
           else await refreshSource();
         }
       }finally{

@@ -51,7 +51,11 @@ function openStore(filename) {
     'CREATE TABLE IF NOT EXISTS destinations(target TEXT PRIMARY KEY,cwd TEXT NOT NULL,' +
       'threadId TEXT NOT NULL,stamp TEXT NOT NULL,selection TEXT);' +
     'CREATE TABLE IF NOT EXISTS chat_choices(chat TEXT PRIMARY KEY,target TEXT,cwd TEXT,threadId TEXT,stamp TEXT NOT NULL);' +
-    'CREATE UNIQUE INDEX IF NOT EXISTS one_destination ON destinations((1)) WHERE selection IS NOT NULL;');
+    'CREATE UNIQUE INDEX IF NOT EXISTS one_destination ON destinations((1)) WHERE selection IS NOT NULL;' +
+    'CREATE TABLE IF NOT EXISTS choice_guard(chat TEXT PRIMARY KEY,stamp TEXT NOT NULL);');
+  // Protect pre-upgrade explicit choices without writing on every polling read.
+  const missing='SELECT chat,stamp FROM chat_choices c WHERE NOT EXISTS (SELECT 1 FROM choice_guard g WHERE g.chat=c.chat)';
+  if(db.prepare(missing+' LIMIT 1').get())db.exec('INSERT OR IGNORE INTO choice_guard(chat,stamp) '+missing);
   return db;
 }
 
@@ -60,7 +64,12 @@ function openStore(filename) {
 function destination(db,chat) {
   if (chat!==undefined) {
     const explicit=db.prepare('SELECT * FROM chat_choices WHERE chat=?').get(chat);
+    const guard=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='choice_guard'").get() &&
+      db.prepare('SELECT stamp FROM choice_guard WHERE chat=?').get(chat);
+    if (guard && guard.stamp!==explicit?.stamp) return {ambiguous:true};
     if (explicit) return explicit.target ? explicit : undefined; // unlink suppresses old suggestions
+    // A packet created by a per-chat choice outlives that choice. Never
+    // resurrect an older global or legacy target after external row loss.
     const saved=db.prepare('SELECT b.target,x.cwd,x.threadId,x.stamp FROM bindings b JOIN binding_details x USING(chat) WHERE b.chat=?').get(chat);
     // 0.9 had a single global selection. Reuse it only with a receipt
     // from this exact source. Conflicting historical choices need consent.
@@ -71,7 +80,11 @@ function destination(db,chat) {
       JOIN queue_events q ON q.delivery=d.id
       WHERE d.chat=? AND d.status IN ('queued','delivered') AND q.queueId IS NOT NULL`).all(chat);
     if (used.some(r=>r.target!==(saved||used[0]).target)) return {ambiguous:true};
-    return saved || used[0];
+    const fallback=saved || used[0];
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='packet_routes'").get() &&
+        db.prepare('SELECT 1 FROM packet_routes WHERE chat=? AND (thread IS NOT ? OR stamp IS NOT ? OR target IS NOT ?) LIMIT 1')
+          .get(chat,fallback?.threadId??null,fallback?.stamp??null,fallback?.target??null))return {ambiguous:true};
+    return fallback;
   }
   return db.prepare('SELECT * FROM destinations WHERE selection IS NOT NULL').get();
 }
@@ -80,8 +93,12 @@ function route(db, profiles, chat, manual) {
   const old = previous?.ambiguous ? undefined : previous;
   const saved = manual ? old : db.prepare('SELECT cwd,threadId,stamp FROM binding_details WHERE chat=?').get(chat);
   const options = profiles.filter(p=>!p.demo || (!manual && p.key===old?.target));
-  const fixed = old && options.find(p=>p.key===old.target);
-  const current = fixed || (old && { key:old.target, cwd:saved?.cwd, threadId:saved?.threadId });
+  // The destination UUID is the identity. The old key is only a route
+  // fingerprint for draft and receipt compatibility. Never follow a new cwd.
+  const byId=saved?.threadId && options.find(p=>p.threadId===saved.threadId);
+  const fixed = old && (byId ? (byId.key===old.target && byId.cwd===saved.cwd ? byId : undefined)
+    : !saved?.threadId && options.find(p=>p.key===old.target));
+  const current = fixed || (old && {key:old.target,cwd:saved?.cwd,threadId:saved?.threadId,session:byId?.session});
   const state = !old ? 'unbound' : !fixed || (saved && (saved.cwd!==fixed.cwd || saved.threadId!==fixed.threadId))
     ? 'missing' : 'bound';
   const describe = p => p && ({ name: p.name, key: p.key, cwd: p.cwd, threadId: p.threadId,
@@ -134,7 +151,8 @@ function validate(msg) {
   if (!msg || typeof msg !== 'object') throw Error('INVALID');
   const { op, chat, title } = msg;
   const change = ['target', 'revision'];
-  const fields = { preview: [], addProject: ['directory'], bind: change, rebind: change,
+  const fields = { preview: [], resolve:['threadRef'], addProject: ['directory'],
+    bind:[...change,'choiceProof','threadRef'], rebind:[...change,'choiceProof','threadRef'],
     unbind: change, send: [...change, 'text', 'mode', 'parts', 'base', 'active', 'queueProof'] };
   if (typeof op !== 'string' || !Object.hasOwn(fields, op) ||
       (msg.manual !== undefined && msg.manual !== true && msg.manual !== 'chat') ||
@@ -142,6 +160,11 @@ function validate(msg) {
       typeof chat !== 'string' || !uuid.test(chat) || typeof title !== 'string') {
     throw Error('INVALID');
   }
+  if (op!=='resolve' && msg.threadRef!==undefined && !msg.choiceProof)throw Error('STALE_TARGET');
+  if ((op==='resolve'||msg.threadRef!==undefined) && (msg.manual!=='chat' || typeof msg.threadRef!=='string' || msg.threadRef.length>80))
+    throw Error('INVALID_UUID');
+  if (msg.choiceProof!==undefined && (msg.manual!=='chat' || typeof msg.choiceProof!=='string' ||
+      !/^[a-f0-9]{64}$/.test(msg.choiceProof))) throw Error('STALE_TARGET');
   if (op === 'send' && ((msg.mode !== undefined && !['task','correction'].includes(msg.mode)) ||
       (msg.queueProof !== undefined && (typeof msg.queueProof !== 'string' ||
         !/^\d{13}\.[a-f0-9]{64}$/.test(msg.queueProof) || msg.active)) ||
@@ -157,7 +180,7 @@ async function handle(db, profiles, msg, dispatch = deliver, live) {
   const current = () => route(db, profiles, chat, msg.manual);
   if (op==='send' && msg.manual && !msg.queueProof) throw Error('STALE_TARGET');
   if (op === 'preview') return current();
-  if (op === 'addProject') throw Error('INVALID');
+  if (op === 'addProject' || op === 'resolve') throw Error('INVALID');
   const check = () => {
     const r = current();
     if (!target) throw Error('STALE_TARGET');
@@ -180,9 +203,11 @@ async function handle(db, profiles, msg, dispatch = deliver, live) {
       if (msg.manual==='chat') {
         if (state==='bound' && op==='bind') throw Error('ALREADY_BOUND');
         const p=op==='unbind'?null:profiles.find(p=>p.key===target);
+        const stamp=randomUUID();
         db.prepare(`INSERT INTO chat_choices(chat,target,cwd,threadId,stamp) VALUES(?,?,?,?,?)
           ON CONFLICT(chat) DO UPDATE SET target=excluded.target,cwd=excluded.cwd,threadId=excluded.threadId,stamp=excluded.stamp`)
-          .run(chat,p?.key??null,p?.cwd??null,p?.threadId??null,randomUUID());
+          .run(chat,p?.key??null,p?.cwd??null,p?.threadId??null,stamp);
+        db.prepare('INSERT INTO choice_guard VALUES(?,?) ON CONFLICT(chat) DO UPDATE SET stamp=excluded.stamp').run(chat,stamp);
       } else if (msg.manual) {
         if (op==='unbind') {
           db.prepare('DELETE FROM destinations WHERE target=? AND selection IS NOT NULL').run(target);

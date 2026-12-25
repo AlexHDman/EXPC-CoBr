@@ -80,7 +80,7 @@ test('legacy envelope fields validated, no task parsing', async t => {
   assert.equal((await preview()).last.status, 'busy');
 });
 test('decorations and Unicode, internal punctuation stays significant', () => {
-  for (const s of ['++ ExampleTwo ++', '= ExampleTwo =', 'ExampleTwo', '★ ＥxampleTwo!']) assert.equal(normalize(s), 'exampletwo');
+  for (const s of ['++ WinDiag ++', '= WinDiag =', 'WinDiag', '★ ＷinDiag!']) assert.equal(normalize(s), 'windiag');
   assert.equal(normalize('++Ёж  7++'), 'ёж 7');
   assert.notEqual(normalize('A-B'), normalize('AB'));
 });

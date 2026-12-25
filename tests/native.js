@@ -5,9 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
-const bundle = path.resolve(__dirname,'..');
-const manifest = require(path.join(bundle ? path.join(bundle,'extension') : require('./extension-dir'),'manifest.json'));
-assert.equal(manifest.version,'1.0');
+const manifest = require(path.join(require('./extension-dir'),'manifest.json'));
+assert.equal(manifest.manifest_version,3);
 const id = crypto.createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest('hex')
   .slice(0, 32).replace(/./g, c => String.fromCharCode(97 + parseInt(c, 16)));
 const origin = 'chrome-extension://' + id + '/';
@@ -36,14 +35,15 @@ const dir = fs.mkdtempSync(path.join(tmp, 'Мост ! '));
 fs.mkdirSync(path.join(dir, 'agent'));
 fs.mkdirSync(path.join(dir, '.local'));
 for (const file of ['Host.exe', 'bridge.js', 'catalog.js', 'codex.js', 'host.js', 'queue.js','center.js']) {
-  fs.copyFileSync(path.join(bundle || root, 'agent', file), path.join(dir, 'agent', file));
+  fs.copyFileSync(path.join(root, 'agent', file), path.join(dir, 'agent', file));
 }
 const storeOrigin='chrome-extension://'+'p'.repeat(32)+'/';
 native(dir,{op:'boxCounts'},storeOrigin);
 fs.writeFileSync(path.join(dir,'.local/expc.codexbridge.json'), JSON.stringify({
   name:'expc.codexbridge',path:path.join(dir,'agent','Host.exe'),type:'stdio',allowed_origins:[origin,storeOrigin]
 }));
-assert.equal(native(dir,{op:'boxCounts'},storeOrigin,true).ok,true);
+// The workstation's registered launcher accepts only the fixed unpacked ID.
+native(dir,{op:'boxCounts'},storeOrigin);
 native(dir,{op:'boxCounts'},storeOrigin+'x');
 native(dir,{op:'boxCounts'},storeOrigin.replace('pppp','bbbb'));
 const profiles = ['Alpha', 'Beta'].map(name => {
@@ -80,7 +80,7 @@ assert.deepEqual(native(dir, { op: 'domCounts', counts: legacy }), { ok: true })
 assert.deepEqual(JSON.parse(fs.readFileSync(diagnostics, 'utf8')), legacy);
 assert.deepEqual(native(dir, { op: 'domCounts', counts: { ...counts, extra: 'discard' } }), { ok: true });
 assert.deepEqual(JSON.parse(fs.readFileSync(diagnostics, 'utf8')), counts);
-for (const v of [['unsafe', 0, 0], [0, 1, -1], [1, 2], [1, 1.2, 0], [1, 1, 1000001]]) {
+for (const v of [['unsafe', 0, 0], [0, 1, -1], [1, 2], [1, 1.1, 0], [1, 1, 1000001]]) {
   assert.equal(native(dir, { op: 'domCounts', counts: { ...counts, main: v } }).error, 'INVALID');
   assert.equal(native(dir, { op: 'domCounts', counts: { ...counts, editableP: v } }).error, 'INVALID');
 }
@@ -152,6 +152,7 @@ fs.writeFileSync(path.join(dir,'agent/queue'), [
   "console.log('Queued message '+queue+' for thread '+thread+'.');"
 ].join('\n'));
 const cases=[
+  ['structured assignment','\x60\x60\x60text\nPROJECT: EXPC NewsBot, v0.3\nENGINE: 6.3 Astra | REASONING: Extra High\nTASK: Editorial engine implementation\n\n  Ω → **Markdown**\n\x60\x60\x60'],
   ['standard','CODEX TASK COPY BLOCK\nPROJECT: EXPC Codex Bridge\nTASK ID: 09\nCheck.'],
   ['unknown project','PROJECT: unknown\nWORKING DIRECTORY: Z:\\Elsewhere\nMODEL: ???\nVERSION: 000'],
   ['unstructured','  unstructured {"a": [1\n  \t'],

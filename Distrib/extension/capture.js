@@ -218,6 +218,12 @@ async function capture(options = {}) {
     const tag = node.tagName;
     if (tag === 'BR') return box && node.matches('.ProseMirror-trailingBreak') ? '' : '\n';
     if (tag === 'HR') return '\n\n---\n\n';
+    // Ignore the language toolbar next to a code block. A literal label inside
+    // the message or the code is user content and must remain byte-for-byte.
+    if (node.nextElementSibling?.matches(codeSelector) &&
+        (node.matches('[data-code-block-header],[data-testid="code-block-language"]') ||
+         (node.querySelector('button,[role="button"]') &&
+          /^(?:Обычный текст|Plain text)$/iu.test(node.firstElementChild?.textContent.trim())))) return '';
     if (node.matches(codeSelector)) {
       const code = codeText(node);
       const source = node.querySelector('code') || node;
