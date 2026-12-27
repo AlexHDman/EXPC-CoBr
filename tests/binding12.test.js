@@ -91,3 +91,14 @@ test('no proof, foreign target, stale folder and mismatched read cannot replace 
   assert.deepEqual(f.choice(),before);
   assert.equal((await f.call()).current.threadId,f.decoy.id);
 });
+
+test('unlink survives reopen and invalidates even a prior unbound proof',async t=>{
+  const f=setup(t);
+  const old=await f.inspect(),bound=await f.bind(old);
+  await f.call('unbind',{target:bound.current.key,revision:bound.revision});
+  f.restart();
+  assert.equal(f.choice(),undefined);
+  await assert.rejects(f.bind(old),/STALE_TARGET/);
+  assert.equal(f.choice(),undefined);
+  assert.equal((await f.bind(await f.inspect())).current.threadId,f.thread);
+});

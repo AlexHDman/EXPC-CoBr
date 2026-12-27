@@ -56,6 +56,8 @@ async function run() {
       assert.ok(!result.error, result.error);
       return result.messages;
     };
+    const assignment='PROJECT: Demo\nENGINE: Model | REASONING: Light\nTASK: Проверить **Ω**';
+    await check('plain language and inline task wrapper',reply('<p>Обычный текст</p><p><code>'+assignment+'</code></p>'),assignment);
     const literal='Обычный текст\nЗадание Codex\n  источник Ω';
     const toolbar='<div><span>Обычный текст</span><button>Копировать</button></div>';
     await check('code toolbar excluded, literal content preserved',reply(toolbar+'<pre><code>'+literal+'</code></pre>'),fenced(literal));

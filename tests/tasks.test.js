@@ -73,3 +73,20 @@ test('multiple tasks, separate code samples and unselected discussion stay disti
   assert.equal(selectedMarkdown(text,spans),text);
   assert.equal(selectedMarkdown('Обычный текст\nЗадание Codex',[[0,99]]),'Обычный текст\nЗадание Codex');
 });
+
+test('GenUI visual heading and copy block share a card, version and effort',()=>{
+  const view='**PROJECT:** Example, v2.4\n**ENGINE:** Astra | **REASONING:** Medium\n**TASK:** Check Ω\n**EXECUTOR:** Codex | **MODE:** Test\n**STAGE:** QA';
+  const body='PROJECT: Example\nVERSION: 2.4\nTASK: Check Ω\nENGINE: Astra\nREASONING: Medium\nEXECUTOR: Codex\nMODE: Test\nSTAGE: QA';
+  const card=[['PROJECT: Example, v2.4','ENGINE: Astra | REASONING: Medium','TASK: Check Ω']];
+  assert.deepEqual(tasks(view+'\n\n'+fence(body)),card);
+  assert.deepEqual(tasks('Discussion\n'+fence(body)+'\nMore'),card);
+  assert.deepEqual(tasks(view.replace('ENGINE','EN\u200bGINE')),card);
+  assert.deepEqual(tasks('STATUS: PASS\n'+fence(body)),[]);
+});
+
+test('GenUI examples in numbered sections never become extra tasks or change payload',()=>{
+  const header='PROJECT: Sample\nVERSION: 1.4\nTASK: Check header\nENGINE: Model\nREASONING: Medium\nEXECUTOR: Codex\nMODE: Test\nSTAGE: QA\nSTATUS: OWNER APPROVED';
+  const full=fence(header+'\n01 | BASELINE\n02 | OBJECTIVE\n03 | IMPLEMENTATION\nPROJECT: old\n04 | VALIDATION\n'+news+'\n05 | DELIVERY\n06 | FINAL REPORT\nSTATUS: PASS / FAIL');
+  assert.deepEqual(tasks(full),[['PROJECT: Sample, v1.4','ENGINE: Model | REASONING: Medium','TASK: Check header']]);
+  assert.equal(selectedMarkdown(full,markdownBlocks(full)),full);
+});

@@ -1,8 +1,8 @@
-# CoBr 1.3 Stable · 2026-12-25
+# CoBr 1.4 Stable · 2026-12-27
 
 Windows x64 · Microsoft Edge · Codex Desktop
 
-[Release](https://github.com/AlexHDman/EXPC-CoBr/releases/tag/v1.3) · [Changelog / Изменения](../CHANGELOG.md) · [Installation / Установка](../INSTALL.txt) · [Known limits / Ограничения](EXPC_BACKLOG.md)
+[Release](https://github.com/AlexHDman/EXPC-CoBr/releases/tag/v1.4) · [Changelog / Изменения](../CHANGELOG.md) · [Installation / Установка](../INSTALL.txt) · [Known limits / Ограничения](EXPC_BACKLOG.md)
 
 The stable ZIP contains the compiled host. The source tree contains the agent, native host source and the unpacked extension. To reproduce the offline checks, run from the source root with Node.js 26, PowerShell and .NET Framework 4.x on Windows x64. The temporary directory holds synthetic test data.
 
@@ -19,8 +19,8 @@ The native test uses disposable directories and replaces the CLI in a test copy.
 
 Для проверки извлечения текста запусти `node tests/capture.js` с Edge и `playwright-core`. При необходимости укажи каталог модуля в `PLAYWRIGHT_CORE`. Тесты работают с локальными примерами без отправки заданий в Codex.
 
-The 1.3 toolbar assets are [dark](../assets/icon-dark.svg) and [light](../assets/icon-light.svg). The existing icon script is specific to 0.9. A local build can differ in compiler metadata. Verify the original archive with [SHA256SUMS.txt](../Distrib/SHA256SUMS.txt).
+The 1.4 toolbar assets are [dark](../assets/icon-dark.svg) and [light](../assets/icon-light.svg). The existing icon script is specific to 0.9. A local build can differ in compiler metadata. Verify the original archive with [SHA256SUMS.txt](../Distrib/SHA256SUMS.txt).
 
 ```text
-26B7E447475A0D1CB4FEAD8F891CF41A47C470F4A9204A49AABC5D10054EDDED  CoBr-1.3.zip
+0F5441634A08B45F47728D0F276EB46D568821A366624BE3D7D037185261FB00  CoBr-1.4.zip
 ```

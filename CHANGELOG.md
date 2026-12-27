@@ -1,3 +1,17 @@
+# CoBr 1.4 Stable · 2026-12-27
+
+## Русский
+
+- Переключатель RU / EN рядом с выбором темы сразу меняет язык панели. По умолчанию выбран русский. Панель запоминает язык. Текст сообщений и черновиков сохраняется без перевода.
+- Золотая плашка задания стоит рядом с проектом и версией. В трёхстрочном предпросмотре модель выделена фиолетовым, Light — зелёным, Medium — синим, High — золотым, Extra High — красным. Обе темы поддерживают GenUI и прежние заголовки.
+- Нажми карандаш и выбери **По UUID**. Введи UUID или полные ссылки на чат ChatGPT и сессию Codex. Каждое поле можно менять отдельно. Нажми **Проверить**, сверь пару и нажми **Привязать**. Кнопка **Разорвать связь** действует сразу для выбранного чата. Остальные привязки, квитанции и адреса возврата прежних ответов сохраняются.
+
+## English
+
+- Switch between Russian and English with RU / EN next to the theme controls. Russian is the default. The sidebar remembers your choice and leaves messages and drafts in their original language.
+- Compact cards put the gold Codex task badge beside the project and version. The three-line preview colors the engine value purple and shows Light in green, Medium in blue, High in gold and Extra High in red. Both themes support GenUI and legacy headings.
+- Use the pencil and **By UUID** to enter a ChatGPT chat and a Codex thread independently. Paste UUIDs or full links, validate both fields, check the exact pair and click **Bind**. **Unlink** takes effect immediately for that chat. Other bindings, receipts and original reply routes are preserved.
+
 # CoBr 1.3 Stable · 2026-12-25
 
 ## Русский

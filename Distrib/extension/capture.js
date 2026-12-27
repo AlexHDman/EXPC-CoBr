@@ -209,6 +209,7 @@ async function capture(options = {}) {
     return result;
   }
 
+  const taskBox = text => /^\s*PROJECT:[^\n]+\r?\nENGINE:[^\n]+\r?\nTASK:\s*\S/iu.test(text);
   // Reconstruct Markdown from the answer only. Never execute or follow links.
   function format(node, box, replacements) {
     if (replacements?.has(node)) return '\n\n' + replacements.get(node) + '\n\n';
@@ -220,6 +221,10 @@ async function capture(options = {}) {
     if (tag === 'HR') return '\n\n---\n\n';
     // Ignore the language toolbar next to a code block. A literal label inside
     // the message or the code is user content and must remain byte-for-byte.
+    const next = node.nextElementSibling;
+    if (next && /^(?:Обычный текст|Plain text)$/iu.test(node.textContent.trim()) &&
+        (next.matches(codeSelector+',code') || next.matches('p') && next.firstElementChild?.matches('code')) &&
+        taskBox(next.textContent)) return '';
     if (node.nextElementSibling?.matches(codeSelector) &&
         (node.matches('[data-code-block-header],[data-testid="code-block-language"]') ||
          (node.querySelector('button,[role="button"]') &&
@@ -248,6 +253,7 @@ async function capture(options = {}) {
     const parts = [...node.childNodes].map(child => format(child, box, replacements)).filter(Boolean);
     const body = parts.map((s, i) => i && parts[i-1].endsWith('\n\n') ? s.replace(/^\n\n/, '') : s).join('');
     if (tag === 'CODE') {
+      if (taskBox(body)) return body;
       const fence = fenceFor(body, 1);
       const pad = /^`|`$/.test(body) ? ' ' : '';
       return fence + pad + body + pad + fence;

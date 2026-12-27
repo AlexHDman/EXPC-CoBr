@@ -19,13 +19,17 @@ if (chrome.alarms) {
     finally { pending = false; }
   });
 }
+async function panelError(ru,en) {
+  const pref=await chrome.storage.local.get('panelLanguage');
+  chrome.action.setTitle({title:pref.panelLanguage==='en'?en:ru});
+}
 // Edge hosts the existing extension page as a persistent, window-wide panel.
 if (chrome.sidePanel?.setPanelBehavior) {
   chrome.sidePanel.setPanelBehavior({openPanelOnActionClick:true}).catch(() => {
-    chrome.action.setTitle({title:'CoBr · Не удалось включить боковую панель Edge'});
+    panelError('CoBr · Не удалось включить боковую панель Edge','CoBr · Unable to enable the Edge side panel');
   });
 } else if (chrome.action) {
-  chrome.action.setTitle({title:'CoBr · Side Panel API недоступен в этом браузере'});
+  panelError('CoBr · Side Panel API недоступен в этом браузере','CoBr · Side Panel API unavailable in this browser');
 }
 // Only the exact originating extension page, chat, binding revision and accepted turn
 // may steer the app-server connected to this still-open native port.

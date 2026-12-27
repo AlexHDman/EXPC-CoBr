@@ -17,7 +17,7 @@ const center = (() => {
   const api = historyStore.native;
   let countsRequest=0, pendingIntent, viewHash='';
   let box='compose', offset=0, filter='', generation=0, selected, opening=false;
-  const date = new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+  const date = new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'2-digit',hour:'2-digit',minute:'2-digit'});
   function count(id,n) {
     $(id).textContent=n>99?'99+':String(n);
     $(id).classList.toggle('fresh',n>0);
@@ -148,7 +148,7 @@ const center = (() => {
       if (result.answerId!==item.answerId || (item.itemId && result.itemId!==item.itemId) || !result.text) throw Error('STALE_TARGET');
       current.actions=controls(item,result.text,holder,restore);
     } else {
-      holder.append(node('pre','report',result.text??'Текст этой ранней отправки не сохранён.'));
+      holder.append(result.text==null ? node('p','entryMeta','Текст этой ранней отправки не сохранён.') : node('pre','report',result.text));
     }
     row.classList.remove('unread');
     counters(await api('boxRead',{id:item.id,box:tab}));
@@ -181,6 +181,7 @@ const center = (() => {
     toggle.setAttribute('aria-label',toggle.title);
     head.setAttribute('aria-expanded','false');
     const excerpt=button(item.snippet||'Текст недоступен',()=>expand(item,row,head,holder,null,box==='in'),'excerpt');
+    if(!item.snippet)excerpt.dataset.empty='';
     head.append(main,time,state,toggle,excerpt);
     row.append(head,holder);
     $('feed').append(row);

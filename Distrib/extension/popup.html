@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>CoBr</title>
 <link rel="stylesheet" href="popup.css">
+<script defer src="language.js"></script>
 <script defer src="capture.js"></script>
 <script defer src="diagnostics.js"></script>
 <script defer src="blocks.js"></script>
@@ -38,6 +39,10 @@
   <div class="identity">
     <div class="brand">CODEX <span>Bridge</span></div>
     <button id="version" class="small" title="О CoBr и значок панели" aria-haspopup="dialog"></button>
+  </div>
+  <div class="languages" role="group" aria-label="Язык">
+    <button value="ru" title="Русский">RU</button>
+    <button value="en" title="Английский">EN</button>
   </div>
   <div class="themes" role="group" aria-label="Тема панели">
     <button class="icon" id="lightTheme" aria-pressed="false" title="Светлая тема" aria-label="Светлая тема"><svg><use href="#sun"/></svg></button>
@@ -79,9 +84,13 @@
         <button id="byUuid" aria-pressed="false">По UUID</button>
         <button id="reload" class="icon" aria-label="Обновить список проектов" title="Обновить список проектов"><svg><use href="#refresh"/></svg></button>
       </div>
-      <div id="uuidRow" class="row" hidden>
-        <input id="threadRef" aria-label="UUID сессии Codex или ссылка" placeholder="UUID или codex://threads/…" maxlength="80" spellcheck="false" autocomplete="off">
-        <button id="resolveId" title="Validate" class="small">Проверить</button>
+      <div id="uuidRow" hidden>
+        <label for="chatRef">ChatGPT</label>
+        <input id="chatRef" placeholder="https://chatgpt.com/c/UUID" spellcheck="false" autocomplete="off">
+        <label for="threadRef">Codex</label>
+        <input id="threadRef" aria-label="UUID сессии Codex или ссылка" placeholder="UUID или codex://threads/…" spellcheck="false" autocomplete="off">
+        <div id="pairSource" hidden></div>
+        <button id="resolveId" title="Проверить" class="small">Проверить</button>
       </div>
       <div id="catalogFields">
         <label for="project">Проект</label>
@@ -106,9 +115,8 @@
       <div class="row actions">
         <button id="bind" disabled>Привязать</button>
         <button id="cancelChoice" class="small" hidden>Отмена</button>
-        <button id="unlink" class="icon" hidden title="Снять выбор сессии" aria-label="Снять привязку"><svg><use href="#unlinkIcon"/></svg></button>
+        <button id="unlink" hidden>Разорвать связь</button>
       </div>
-      <div id="confirm" class="row" hidden><span>Снять выбор сессии?</span><button id="remove" class="small">Снять</button><button id="cancel" class="small">Отмена</button></div>
     </div>
   </section>
   <button id="diagnose" hidden>Сохранить диагностику DOM без текста</button>
@@ -159,7 +167,7 @@
   <strong id="aboutTitle">CoBr · CODEX-Bridge <span id="aboutVersion"></span></strong>
   <p>EXPC · <a href="https://github.com/AlexHDman/EXPC-CoBr" target="_blank" rel="noopener noreferrer">GitHub</a></p>
   <label for="iconMode">Значок на панели Edge</label>
-  <select id="iconMode"><option value="auto">Auto</option><option value="light">Light</option><option value="dark">Dark</option></select>
+  <select id="iconMode"><option value="auto">Авто</option><option value="light">Светлый</option><option value="dark">Тёмный</option></select>
   <p>Auto использует цветовую схему страниц. Если тема панели Edge отличается, выбери Light или Dark.</p>
   <form method="dialog"><button>Закрыть</button></form>
 </dialog>

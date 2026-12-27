@@ -12,6 +12,19 @@ async function fingerprint(author, text) {
   return [...new Uint8Array(hash)].map(n => n.toString(16).padStart(2,'0')).join('');
 }
 
+// Strip only an entire plain-text task container, before manual editing.
+function taskPayload(text) {
+  const parts = [];
+  let cursor = 0;
+  for (const [a,b] of markdownBlocks(text)) {
+    const match = /^(\x60{3,})(?:text|plaintext|plain|txt)?\n([\s\S]*)\n\1$/i.exec(text.slice(a,b));
+    if (!match || !taskPreviews(match[2]).length) continue;
+    parts.push(text.slice(cursor,a),match[2]);
+    cursor = b;
+  }
+  return parts.length ? parts.join('') + text.slice(cursor) : text;
+}
+
 const composer = (() => {
   let mode = 'task', dirty = false, stale = false, selectedKeys = new Set();
   let savedKey, draft, editing = false, ready = false;
@@ -23,7 +36,7 @@ const composer = (() => {
   const sourceText = m => pinned.get(m.key) ?? m.text;
   const payload = () => dirty ? $('text').value : assemble();
   const chosen = () => list().filter(m => selectedKeys.has(m.key) || spans.has(m.key))
-    .map(m => ({...m,text:selectedKeys.has(m.key) ? sourceText(m) : selectedMarkdown(sourceText(m),spans.get(m.key))}));
+    .map(m => ({...m,text:taskPayload(selectedKeys.has(m.key) ? sourceText(m) : selectedMarkdown(sourceText(m),spans.get(m.key)))}));
   const assemble = () => packageText(chosen());
   const base = () => preview.prior?.queueId || preview.prior?.turn;
   const keyFor = () => 'draft:' + initial.chat + '/' + (preview.current?.key || '-');
@@ -100,10 +113,25 @@ const composer = (() => {
         const part = document.createElement('span');
         if (line.startsWith('PROJECT:')) part.className = 'taskProject';
         if (/^(ENGINE|REASONING):/.test(line)) part.className = 'taskEngine';
-        part.textContent = line;
+        if (part.className === 'taskEngine') {
+          const fields = /^(ENGINE: )(.+?)(?= \| REASONING: |$)/.exec(line);
+          const effort = /REASONING: (Extra High|High|Medium|Light)$/i.exec(line);
+          const value = (name,content) => {
+            const span = document.createElement('span');
+            span.className = name;
+            span.textContent = content;
+            part.append(span);
+          };
+          if (fields) {
+            part.append(fields[1]);
+            value('modelValue',fields[2]);
+          }
+          part.append(line.slice(fields?.[0].length || 0,effort ? -effort[1].length : undefined));
+          if (effort) value('effort-'+effort[1].toLowerCase().replace(' ', '-'),effort[1]);
+        } else part.textContent = line;
         summary.append(part);
       }
-      card.append(tag,summary);
+      card.append(summary,tag);
       return card;
     }
     const body = document.createElement('div');
@@ -153,10 +181,18 @@ const composer = (() => {
     function expand(open) {
       toggle.setAttribute('aria-expanded', String(open));
       toggle.title = open ? 'Свернуть сообщение' : 'Показать сообщение целиком';
-      text.hidden = blocks && open;
+      text.hidden = blocks && open && !previews.length;
       body.hidden = !blocks || !open;
-      text.className = !open && previews.length ? 'taskPreview' : 'excerpt';
-      if (!open && previews.length) text.replaceChildren(...previews.map(taskCard));
+      text.className = previews.length ? 'taskPreview' : 'excerpt';
+      if (previews.length) {
+        text.replaceChildren(...previews.map(taskCard));
+        if (open && !blocks) {
+          const full=document.createElement('span');
+          full.className='excerpt';
+          full.textContent=m.text;
+          text.append(full);
+        }
+      }
       else text.textContent = open ? m.text : m.text.split('\n',3).join('\n');
       if (open) expanded.add(m.key); else expanded.delete(m.key);
     }

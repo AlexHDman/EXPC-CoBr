@@ -1,4 +1,8 @@
-# CoBr 1.0 · Known limits / Ограничения
+# CoBr 1.4 · Known limits / Ограничения
+
+ChatGPT links are checked for format only. A Codex destination requires App Server verification. Desktop writer locks can delay folder recovery. Verify the package before sending. The final multi-chat check on live ChatGPT pages was not independently repeated during release testing.
+
+Для ссылки ChatGPT проверяется формат. Сессию Codex подтверждает App Server. Блокировка записи Desktop может задержать восстановление каталога. Перед отправкой проверь итоговый пакет. При подготовке релиза повторная проверка нескольких живых страниц ChatGPT не проводилась.
 
 ## Moved directories / Перенос каталога
 

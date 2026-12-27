@@ -85,7 +85,7 @@ function panelSelection(root) {
 // Markdown selection functions. Treat each prose region and text fence separately.
 function taskPreviews(text) {
   const tasks = [];
-  let lines = [], fence, skipFence, previous = '';
+  let lines = [], fence, skipFence, visual, previous = '';
   const example = /^(?:пример|шаблон|образец|(?:code\s+)?example|sample|template)(?:\s|:|$)/iu;
   const report = /^(?:(?:codex\s+)?(?:status|статус)\s*[:|—-]|(?:final report|status report|codex report|результат(?:ы)?|отч[её]т|выполнено|итоги)(?:\s|[:|—-]|$))/iu;
   const verdict = /^(?:status|статус)\s*[:|—-]\s*(?:pass|fail|partial|blocked|released|done|completed|готово|выполнено)(?:\s*(?:[|·—-]|$))/iu;
@@ -97,24 +97,37 @@ function taskPreviews(text) {
       if (!blocked && !report.test(description || '') &&
           ((project && task) || (legacy && (body || project || task)))) {
         const preview = [];
-        if (project) preview.push('PROJECT: '+project);
+        if (project) {
+          const v=header.version;
+          const suffix=v && !/^(?:N\/A|UNKNOWN)$/i.test(v) ? (/^\d/.test(v)?'v':'')+v : '';
+          preview.push('PROJECT: '+project+(suffix && !project.endsWith(suffix)?', '+suffix:''));
+        }
         if (engine || reasoning) preview.push([engine,reasoning].filter(Boolean).join(' | '));
         preview.push(task ? 'TASK: '+task : legacy);
-        tasks.push(preview.concat(body || []).slice(0,3));
+        const card=preview.concat(body || []).slice(0,3);
+        // The visual GenUI heading and its immediately following copy block form one task.
+        if (fence && visual && visual.at(-1)===card.at(-1) &&
+            visual[0].replace(/, /g,' ')===card[0].replace(/, /g,' ')) tasks.pop();
+        tasks.push(card);
+        visual=undefined;
       }
       header = {};
       blocked = false;
     }
     for (const raw of rows) {
-      const line = raw.trim().replace(/^(?:>\s*|#{1,6}\s+|[-*+]\s+)+/u,'')
+      const line = raw.replace(/[\u200b\u200e\u200f\ufeff]/gu,'').replace(/[\u00a0\u202f]/gu,' ').trim().replace(/^(?:>\s*|#{1,6}\s+|[-*+]\s+)+/u,'')
         .replace(/(?:\*\*|__|\x60)/g,'').replace(/\\$/,'').trim();
       if (!line) continue;
+      // GenUI sections describe the assignment and can quote other task headers.
+      // Only the metadata before section 01 identifies this copy block.
+      if (fence && header.project && header.task && header.engine && /^01\s*\|/.test(line)) break;
+      if (header.task && /^(?:approval )?status:\s*(?:owner )?approved\b/i.test(line)) continue;
       if (/^[-=_]{3,}$/.test(line)) {
         if (header.task || blocked) finish();
         continue;
       }
       const legacy = /^(?:codex task(?: copy block)?|задание (?:для )?codex|task(?: amendment)?(?=\s*[|—–-]))(?:\s*[:|—–-]\s*(.*))?$/iu.exec(line);
-      const field = /^(project|проект|engine|движок|model|current engine\s*\/\s*model|reasoning|current reasoning effort|task|задача|task id\s*\/\s*title)\s*:\s*(.+)$/iu.exec(line);
+      const field = /^(project|проект|version|версия|engine|движок|model|current engine\s*\/\s*model|reasoning|current reasoning effort|task|задача|task id\s*\/\s*title)\s*:\s*(.+)$/iu.exec(line);
       if (legacy) {
         if (header.legacy || header.task) finish();
         header.legacy = legacy[1] || line;
@@ -123,7 +136,8 @@ function taskPreviews(text) {
         if (key==='project' || key==='проект') {
           if (header.project) finish();
           header.project=value;
-        } else if (key.includes('reasoning')) header.reasoning='REASONING: '+value;
+        } else if (key==='version'||key==='версия') header.version=value;
+        else if (key.includes('reasoning')) header.reasoning='REASONING: '+value;
         else if (key.startsWith('task') || key==='задача') header.task=value;
         else header.engine='ENGINE: '+value;
       } else if (verdict.test(line) || (report.test(line) && !header.body)) {
@@ -145,10 +159,13 @@ function taskPreviews(text) {
         parse(lines);
         lines = [];
         fence = null;
+        visual=undefined;
         previous = '';
       } else if (!skipFence) lines.push(line);
     } else if (mark) {
+      const before=tasks.length;
       parse(lines);
+      visual=tasks.length>before ? tasks.at(-1) : undefined;
       lines = [];
       fence = mark[1];
       skipFence = !/^(?:text|txt|plain(?:text)?|md|markdown|codex)?$/i.test(mark[2].trim()) ||

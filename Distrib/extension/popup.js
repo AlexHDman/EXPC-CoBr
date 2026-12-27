@@ -1,6 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const messages = {
+  INVALID_CHAT_UUID:'Введи UUID чата или ссылку https://chatgpt.com/c/UUID.',
   INVALID_UUID:'Введи полный UUID или ссылку codex://threads/UUID.',
   THREAD_UNAVAILABLE:'Сессия с этим UUID недоступна в текущем аккаунте, архивирована или не поддерживает прямой ввод.',
   THREAD_DIRECTORY:'Сессия найдена, но её рабочая папка недоступна. Проверь путь в Codex Desktop. Привязка не изменена.',
@@ -160,10 +161,17 @@ function queueStatus(info, previous = false) {
     status(messages.QUEUE_UNKNOWN, true);
   }
 }
-const timeFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short' });
+const timeFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
 const time = p => p.updatedAt ? timeFormat.format(new Date(p.updatedAt * 1000)) : 'Нет данных';
 const groupOf = p => p.group || p.cwd;
-let byId=false, resolved, lookup=0;
+let byId=false, resolved, pair, lookup=0;
+function endpoint(value, prefix, error) {
+  const id=value.trim().replace(prefix,'').toLowerCase();
+  if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id))throw Error(error);
+  return id;
+}
+const chatId=()=>endpoint($('chatRef').value,/^https:\/\/chatgpt\.com\/c\//i,'INVALID_CHAT_UUID');
+const codexId=()=>endpoint($('threadRef').value,/^codex:\/\/threads\//i,'INVALID_UUID');
 function selected(){
   if($('settings').hidden && preview?.state==='bound')return preview.current;
   if(byId)return resolved;
@@ -179,10 +187,11 @@ function compareChoice(p){
     head.textContent=label+' · '+[...new Set([entry.displayName || entry.name,entry.session].filter(Boolean))].join(' / ');
     box.append(head,document.createTextNode('\n'+(entry.cwd||'Путь недоступен')+'\n'+(entry.threadId||'UUID недоступен')));
   }
-  const changed=p && (preview.state!=='bound'||p.key!==preview.current?.key);
-  describe('was','Сейчас',preview.current);
+  const context=byId ? pair?.view : preview;
+  const changed=p && (context?.state!=='bound'||p.key!==context?.current?.key);
+  describe('was','Сейчас',context?.current);
   describe('willBe','Новая',changed?p:null);
-  $('compare').hidden=!(preview.current||changed);
+  $('compare').hidden=!(context?.current||changed);
   $('cancelChoice').hidden=!changed;
 }
 
@@ -190,7 +199,9 @@ function modeUUID(value){
   byId=value;
   lookup++;
   resolved=undefined;
-  $('threadRef').value='';
+  pair=undefined;
+  $('chatRef').value=value ? initial.chat : '';
+  $('threadRef').value=value ? preview.current?.threadId || '' : '';
   $('catalogFields').hidden=value;
   $('uuidRow').hidden=!value;
   $('fromCatalog').setAttribute('aria-pressed',String(!value));
@@ -200,7 +211,8 @@ function modeUUID(value){
 }
 
 async function resolveId(){
-  const ticket=++lookup, ref=$('threadRef').value.trim().replace(/^codex:\/\/threads\//i,'').toLowerCase();
+  const ticket=++lookup;
+  pair=undefined;
   const current=()=>ticket===lookup && byId && !invalidated && !$('settings').hidden;
   resolved=undefined;
   selectSession();
@@ -208,15 +220,17 @@ async function resolveId(){
   $('hint').className='';
   $('hint').textContent='Проверяю UUID в Codex Desktop…';
   try{
+    const chat=chatId(), ref=codexId();
     if(!sameChat(chatRoute(await activeTab())))throw Error('CHANGED');
-    if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(ref))throw Error('INVALID_UUID');
-    const result=await call('resolve',{threadRef:ref});
+    const result=await call('resolve',{chat,threadRef:ref});
     if(!current())return;
     if(!sameChat(chatRoute(await activeTab())))throw Error('CHANGED');
     if(!current())return;
-    if(result.revision!==preview.revision || result.current?.key!==preview.current?.key)throw Error('STALE_TARGET');
+    if(chat===initial.chat && (result.revision!==preview.revision || result.current?.key!==preview.current?.key))throw Error('STALE_TARGET');
     if(!result.resolved?.allowed || !result.resolved.choiceProof)throw Error('THREAD_UNAVAILABLE');
     if(result.resolved.threadId!==ref || !result.resolved.cwd)throw Error('WRONG_THREAD_OR_CWD');
+    pair={chat,view:result};
+    $('chatRef').value=chat;
     $('threadRef').value=ref;
     resolved=result.resolved;
     selectSession();
@@ -253,14 +267,18 @@ function selectSession() {
   const editing = !$('settings').hidden;
   const unchanged = bound && p?.key === preview.current.key;
   $('send').disabled = locked || editing || !unchanged || !composer.enabled();
-  $('bind').disabled = locked || !p?.allowed || unchanged;
+  const context=byId ? pair?.view : preview;
+  $('bind').disabled = locked || !p?.allowed || !context || (context.state==='bound' && p.key===context.current?.key);
+  $('pairSource').hidden=!byId || !pair;
+  $('pairSource').textContent=byId && pair ? 'https://chatgpt.com/c/'+pair.chat : '';
+  $('unlink').hidden=!context?.current || (byId && context.current.threadId!==p?.threadId);
   $('session').value = p?.threadId || '';
   $('timeRow').hidden = !p;
   $('activity').textContent = p ? 'Активность · ' + time(p) : '';
   $('thread').title = p?.session || '';
   panel('details', 'idRow', false);
-  $('bind').textContent = preview.current ? 'Перепривязать' : 'Привязать';
-  $('bind').title = preview.current ? 'Rebind' : 'Bind';
+  $('bind').textContent = 'Привязать';
+  $('bind').title = 'Привязать';
   compareChoice(p);
   const issue = preview.ambiguous && !p ? 'У чата несколько прежних назначений. Выбери нужную сессию.' : preview.state === 'busy' && p?.key === preview.current?.key ? messages.BUSY :
     preview.state === 'missing' && !p ? 'Сохранённое назначение недоступно. Проверь UUID и фактическую папку.' :
@@ -271,7 +289,7 @@ function selectSession() {
     group && $('thread').disabled ? 'Нет доступных сессий. Проверь проект в Codex Desktop.' : '';
   $('hint').className = issue ? 'error' : '';
   $('hint').textContent = issue;
-  $('confirm').hidden = true;
+
 }
 
 function selectProject(key) {
@@ -393,8 +411,12 @@ function click(id, handler) {
 
 async function act(op) {
   const p = selected();
-  const target = op === 'unbind' ? preview.current.key : p?.key;
-  const revision = preview.revision;
+  const manual=byId && ['bind','rebind','unbind'].includes(op);
+  const context=manual ? pair?.view : preview;
+  if(!context)return;
+  const chat=manual ? pair.chat : initial.chat;
+  const target = op === 'unbind' ? context.current.key : p?.key;
+  const revision = context.revision;
   locked = true;
   const controls = [...document.querySelectorAll('#route button,#route input,#route select,#task button,#task input,#text,#send')].filter(el => !el.disabled);
   for (const el of controls) el.disabled = true;
@@ -433,9 +455,10 @@ async function act(op) {
     }
     const refresh = op === 'preview';
     status(refresh ? 'Обновляю список Codex…' : 'Проверяю привязку…');
+    if(manual && (chatId()!==chat || codexId()!==p?.threadId || (op==='unbind' && p.threadId!==context.current.threadId)))throw Error('STALE_TARGET');
     const verifying=byId && (op==='bind'||op==='rebind');
     if(verifying && (!p?.choiceProof || p.threadId!==$('threadRef').value))throw Error('STALE_TARGET');
-    const result = await call(op, refresh ? {} : { target, revision,
+    const result = await call(op, refresh ? {} : { chat, target, revision,
       ...(verifying ? {threadRef:p.threadId} : {}),
       ...(op!=='unbind' && p?.choiceProof ? {choiceProof:p.choiceProof} : {}) });
     for (const el of controls) el.disabled = false;
@@ -443,6 +466,13 @@ async function act(op) {
         result.current.cwd!==p.cwd)) throw Error('STALE_TARGET');
     if (refresh && preview.current?.key !== result.current?.key) throw Error('STALE_TARGET');
     locked = false;
+    if(chat!==initial.chat){
+      modeUUID(false);
+      resetSelection(preview.current?.cwd,preview.current?.key);
+      if(preview.state==='bound')edit(false);
+      status(op==='unbind'?'Выбор сессии снят.':'Связка сохранена');
+      return;
+    }
     await render(result, refresh, op === 'preview' ? p || {cwd:$('project').value} : null);
     const desktop=result.projects.filter(row=>row.group?.startsWith('project/')).length;
     status(op === 'unbind' ? 'Выбор сессии снят.' : op === 'preview'
@@ -469,25 +499,33 @@ async function act(op) {
   }
 }
 
-async function refreshSource(){
+let sourcePending=false;
+async function refreshSource(automatic=false){
+  if(sourcePending || locked || invalidated || document.hidden)return;
+  if(automatic && (initial?.limit!==3 || !initial?.chat || $('composeTab').getAttribute('aria-pressed')==='false'))return;
   // Refresh an empty selection without discarding a pinned draft, changes
   // to the target picker, or the user's scroll position.
-  if (!preview || $('task').hidden) {refresh();return;}
+  if (!preview || (!automatic && $('task').hidden)) {if(!automatic)refresh();return;}
   const activeDraft=()=>!!$('text').value || !$('text').readOnly || !!$('messages').querySelector('input:checked');
-  if (activeDraft() || !$('settings').hidden || $('task').inert) return;
+  if (activeDraft() || (!automatic && !$('settings').hidden) || $('task').inert) return;
+  sourcePending=true;
   const original=initial;
   const top=$('scroll').scrollTop, position=$('messages').scrollTop;
   try {
     const next=await snapshot(initial.limit);
-    if (locked || invalidated || initial!==original || activeDraft() || !$('settings').hidden || !sameChat(next)) return;
+    if (locked || invalidated || initial!==original || activeDraft() || (!automatic && !$('settings').hidden) || !sameChat(next)) return;
+    if(automatic && next.messages.length===original.messages.length &&
+        next.messages.every((m,i)=>m.key===original.messages[i].key && m.part===original.messages[i].part))return;
     initial=next;
+    $('task').hidden=false;
     displayChat(next.title);
     $('diagnose').hidden=true;
     if ($('status').className==='error' && !original.messages.length) status('');
     composer.redraw();
     $('messages').scrollTop=position;
     $('scroll').scrollTop=top;
-  } catch(e) {status(messages[e.message] || messages.HOST,true);}
+  } catch(e) {if(!automatic)status(messages[e.message] || messages.HOST,true);}
+  finally {sourcePending=false;}
 }
 function displayChat(title) {
   $('chat').textContent = title || 'ChatGPT';
@@ -565,7 +603,8 @@ async function init() {
   click('fromCatalog', () => modeUUID(false));
   click('byUuid', () => { modeUUID(true); $('threadRef').focus(); });
   click('resolveId', resolveId);
-  $('threadRef').addEventListener('input', () => {
+  for(const id of ['chatRef','threadRef']) $(id).addEventListener('input', () => {
+    pair=undefined;
     lookup++;
     resolved=undefined;
     $('resolveId').disabled=false;
@@ -576,10 +615,8 @@ async function init() {
     resetSelection(preview.current?.cwd,preview.current?.key);
     if(preview.state==='bound')edit(false);
   });
-  click('bind', () => act(preview.current ? 'rebind' : 'bind'));
-  click('unlink', () => { $('confirm').hidden = !$('confirm').hidden; });
-  click('cancel', () => { $('confirm').hidden = true; });
-  click('remove', () => act('unbind'));
+  click('bind', () => act((byId?pair?.view:preview)?.current ? 'rebind' : 'bind'));
+  click('unlink', () => act('unbind'));
   click('send', () => act('send'));
   status('Ищу проекты и сессии Codex…');
   // Returning a report only requires the binding and the destination editor.
@@ -596,6 +633,8 @@ async function init() {
   } catch(e) { readError=e; }
   composer.init();
   await render(preview);
+  const sourceTimer=setInterval(()=>refreshSource(true),3000);
+  window.addEventListener('pagehide',()=>clearInterval(sourceTimer),{once:true});
   const catalogTimer=setInterval(refreshCatalog,30000);
   window.addEventListener('pagehide',()=>clearInterval(catalogTimer),{once:true});
   status('');

@@ -108,7 +108,10 @@ function route(db, profiles, chat, manual) {
     ...history,
     state, current: describe(current), ambiguous:!!previous?.ambiguous,
     // New, unrelated catalog entries do not invalidate a confirmed destination.
-    revision: digest(chat, manual || false, previous || null, saved || null, manual ? null : options.map(p => p.key).sort()),
+    // An explicit unlink invalidates even a pre-bind preview of an empty route.
+    revision: digest(chat, manual || false, previous || null, saved || null,
+      manual==='chat' && !previous ? db.prepare('SELECT stamp FROM choice_guard WHERE chat=?').get(chat)?.stamp ?? null :
+      manual ? null : options.map(p => p.key).sort()),
     options: options.map(p => ({ ...describe(p), allowed:true }))
   };
 }
